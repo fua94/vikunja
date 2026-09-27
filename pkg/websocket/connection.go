@@ -20,10 +20,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
+	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/log"
+	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/modules/auth"
 
 	"github.com/coder/websocket"
@@ -188,6 +192,12 @@ func (c *Connection) handleMessage(ctx context.Context, msg IncomingMessage) boo
 }
 
 func (c *Connection) handleAuth(ctx context.Context, token string) bool {
+	// API tokens (tk_) carry no session and no expiry of their own: validate the
+	// token and register the socket for its owner.
+	if strings.HasPrefix(token, models.APITokenPrefix) {
+		return c.authWithAPIToken(ctx, token)
+	}
+
 	claims, err := auth.ParseUserToken(token)
 	if err != nil {
 		c.failAuth(ctx, err)
@@ -218,6 +228,47 @@ func (c *Connection) handleAuth(ctx context.Context, token string) bool {
 	return true
 }
 
+// authWithAPIToken authenticates a socket with a tk_ API token. Such a socket
+// has no session and no expiry, so it lives until the client closes it.
+func (c *Connection) authWithAPIToken(ctx context.Context, token string) bool {
+	userID, err := c.authenticateAPIToken(token)
+	if err != nil {
+		// Same generic client-facing error as a rejected JWT: the auth message
+		// must not become a token-probing oracle.
+		log.Debugf("WebSocket: API token auth failed: %v", err)
+		c.failAuth(ctx, auth.ErrUserTokenRejected)
+		return false
+	}
+
+	c.mu.Lock()
+	c.userID = userID
+	c.sessionID = ""
+	c.authenticated = true
+	c.expiryTimer = nil
+	c.mu.Unlock()
+
+	c.hub.Register(c)
+	c.sendAuthSuccess()
+	log.Debugf("WebSocket: user %d authenticated with API token", userID)
+	return true
+}
+
+// authenticateAPIToken resolves a tk_ token to its owner without distinguishing
+// invalid, expired and disabled-owner tokens.
+func (c *Connection) authenticateAPIToken(token string) (int64, error) {
+	s := db.NewSession()
+	defer s.Close()
+
+	_, u, err := models.ValidateTokenAndGetOwner(s, token, false)
+	if err != nil {
+		return 0, fmt.Errorf("validating API token: %w", err)
+	}
+	if u == nil {
+		return 0, errors.New("API token is invalid, expired, or its owner is disabled")
+	}
+	return u.ID, nil
+}
+
 // Switching sessions would escape DisconnectSession, which matches on the session the socket registered with.
 func (c *Connection) reauth(ctx context.Context, claims *auth.UserTokenClaims) bool {
 	if claims.UserID != c.UserID() || claims.SessionID != c.SessionID() {
@@ -231,7 +282,7 @@ func (c *Connection) reauth(ctx context.Context, claims *auth.UserTokenClaims) b
 
 	c.mu.Lock()
 	// A fired timer is already closing the socket.
-	if !c.expiryTimer.Stop() {
+	if c.expiryTimer != nil && !c.expiryTimer.Stop() {
 		c.mu.Unlock()
 		return false
 	}
@@ -339,6 +390,12 @@ var validEvents = map[string]bool{
 	"timer.created":        true,
 	"timer.updated":        true,
 	"timer.deleted":        true,
+	"task.created":         true,
+	"task.updated":         true,
+	"task.deleted":         true,
+	"task.comment.created": true,
+	"task.comment.edited":  true,
+	"task.comment.deleted": true,
 }
 
 func isValidEvent(event string) bool {
