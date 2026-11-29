@@ -63,13 +63,62 @@ type Todo struct {
 	Start       time.Time
 	End         time.Time
 	DueDate     time.Time
-	Duration    time.Duration
 	RepeatAfter int64
 	RepeatMode  models.TaskRepeatMode
 	Alarms      []Alarm
 
 	Created time.Time
 	Updated time.Time // last-mod
+}
+
+// TodoDates are the dates a VTODO carries, zero where it carries none. The
+// time-range filter reads them too, so a query matches what clients see.
+type TodoDates struct {
+	Start time.Time
+	Due   time.Time
+	// DTSTART plus DURATION
+	End       time.Time
+	Completed time.Time
+	Created   time.Time
+	Repeats   bool
+}
+
+// TaskDates are the dates the VTODO of t carries.
+func TaskDates(t *models.Task) TodoDates {
+	return todoDates(&Todo{
+		Start:       t.StartDate,
+		End:         t.EndDate,
+		DueDate:     t.DueDate,
+		Done:        t.Done,
+		Completed:   t.DoneAt,
+		Created:     t.Created,
+		RepeatAfter: t.RepeatAfter,
+		RepeatMode:  t.RepeatMode,
+	})
+}
+
+func todoDates(t *Todo) TodoDates {
+	rendered := func(at time.Time) time.Time {
+		if at.Unix() > 0 {
+			return at
+		}
+		return time.Time{}
+	}
+	dates := TodoDates{
+		Start:   rendered(t.Start),
+		Due:     rendered(t.DueDate),
+		Created: rendered(t.Created),
+		Repeats: t.RepeatAfter > 0 || t.RepeatMode == models.TaskRepeatModeMonth,
+	}
+	// Keyed on Done, not Completed: a reopened repeating task keeps its done_at, and reporting
+	// it as completed makes clients echo it back as done, rescheduling it on every sync.
+	if t.Done {
+		dates.Completed = rendered(t.Completed)
+	}
+	if !dates.Start.IsZero() && dates.Due.IsZero() && t.End.After(t.Start) {
+		dates.End = t.End
+	}
+	return dates
 }
 
 // Alarm holds infos about an alarm from a caldav event
@@ -178,13 +227,14 @@ UID:` + escapeICalText(t.UID) + `
 DTSTAMP:` + makeCalDavTimeFromTimeStamp(t.Timestamp) + `
 SUMMARY:` + escapeICalText(t.Summary) + getCaldavColor(t.Color))
 
-		if t.Start.Unix() > 0 {
+		dates := todoDates(t)
+		if !dates.Start.IsZero() {
 			b.WriteString(`
-DTSTART:` + makeCalDavTimeFromTimeStamp(t.Start))
-			if t.Duration != 0 && t.DueDate.Unix() == 0 {
-				b.WriteString(`
-DURATION:PT` + formatDuration(t.Duration))
-			}
+DTSTART:` + makeCalDavTimeFromTimeStamp(dates.Start))
+		}
+		if !dates.End.IsZero() {
+			b.WriteString(`
+DURATION:PT` + formatDuration(dates.End.Sub(dates.Start)))
 		}
 		if t.End.Unix() > 0 {
 			b.WriteString(`
@@ -204,13 +254,11 @@ DTEND:` + makeCalDavTimeFromTimeStamp(t.End))
 DESCRIPTION:` + escapeICalText(description))
 			}
 		}
-		// Keyed on Done, not Completed: a reopened repeating task keeps its done_at, and reporting
-		// it as completed makes clients echo it back as done, rescheduling it on every sync.
+		if !dates.Completed.IsZero() {
+			b.WriteString(`
+COMPLETED:` + makeCalDavTimeFromTimeStamp(dates.Completed))
+		}
 		if t.Done {
-			if t.Completed.Unix() > 0 {
-				b.WriteString(`
-COMPLETED:` + makeCalDavTimeFromTimeStamp(t.Completed))
-			}
 			b.WriteString(`
 STATUS:COMPLETED`)
 		} else {
@@ -222,14 +270,14 @@ STATUS:NEEDS-ACTION`)
 ORGANIZER;CN=:` + escapeICalText(t.Organizer.Username))
 		}
 
-		if t.DueDate.Unix() > 0 {
+		if !dates.Due.IsZero() {
 			b.WriteString(`
-DUE:` + makeCalDavTimeFromTimeStamp(t.DueDate))
+DUE:` + makeCalDavTimeFromTimeStamp(dates.Due))
 		}
 
-		if t.Created.Unix() > 0 {
+		if !dates.Created.IsZero() {
 			b.WriteString(`
-CREATED:` + makeCalDavTimeFromTimeStamp(t.Created))
+CREATED:` + makeCalDavTimeFromTimeStamp(dates.Created))
 		}
 
 		if t.Priority != 0 {
@@ -237,7 +285,7 @@ CREATED:` + makeCalDavTimeFromTimeStamp(t.Created))
 PRIORITY:` + strconv.Itoa(mapPriorityToCaldav(t.Priority)))
 		}
 
-		if t.RepeatAfter > 0 || t.RepeatMode == models.TaskRepeatModeMonth {
+		if dates.Repeats {
 			if t.RepeatMode == models.TaskRepeatModeMonth {
 				b.WriteString(`
 RRULE:FREQ=MONTHLY;BYMONTHDAY=` + t.DueDate.Format("02")) // Day of the month
