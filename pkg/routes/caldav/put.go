@@ -50,7 +50,7 @@ func servePut(c *echo.Context, u *user.User, t target) error {
 	var result caldavpkg.PutResult
 	conditions := preconditionsOf(c.Request().Header)
 	if t, isTask := t.(taskTarget); isTask {
-		parsed, _, err := caldavpkg.ParseTaskFromVTODO(body)
+		parsed, err := caldavpkg.ParseTaskFromVTODO(body)
 		if err != nil {
 			// Pinned: caldav-go refused anything but a VTODO with 403.
 			return writeError(c, fmt.Errorf("%w: %w", errForbidden, err))
@@ -64,7 +64,7 @@ func servePut(c *echo.Context, u *user.User, t target) error {
 		if !strings.HasPrefix(body, "BEGIN:VCALENDAR") {
 			return c.NoContent(http.StatusPreconditionFailed)
 		}
-		parsed, _, err := caldavpkg.ParseTaskFromVTODO(body)
+		parsed, err := caldavpkg.ParseTaskFromVTODO(body)
 		if err != nil {
 			return writeError(c, models.ErrInvalidData{Message: "Invalid task"})
 		}
