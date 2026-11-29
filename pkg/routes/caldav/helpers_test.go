@@ -22,8 +22,16 @@ import (
 	"code.vikunja.io/api/pkg/user"
 )
 
-var caldavFilterUser = &user.User{ID: 15, Username: "user15"}
-var caldavOtherUser = &user.User{ID: 1, Username: "user1"}
+var (
+	caldavFilterUser = &user.User{
+		ID:       15,
+		Username: "user15",
+	}
+	caldavOtherUser = &user.User{
+		ID:       1,
+		Username: "user1",
+	}
+)
 
 func projectPath(projectID int64) string {
 	return ProjectBasePath + "/" + strconv.FormatInt(projectID, 10) + "/"

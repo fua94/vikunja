@@ -584,7 +584,6 @@ func TestPropfindOwnerOfPseudoCalendars(t *testing.T) {
 	}
 }
 
-// Before the in-house PROPFIND the task URL was not looked up and answered as its project.
 func TestPropfindMissingTaskURL(t *testing.T) {
 	e := setupTestEnv(t)
 

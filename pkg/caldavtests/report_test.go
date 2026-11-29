@@ -480,7 +480,6 @@ func TestReportTargets(t *testing.T) {
 	}
 }
 
-// It used to answer with the collection itself.
 func TestReportCalendarQueryOnEmptyCollection(t *testing.T) {
 	e := setupTestEnv(t)
 

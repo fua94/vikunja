@@ -194,7 +194,7 @@ func calendarUserAddress[R any]() propDef[R] {
 // RFC 4791 §6.2.1, RFC 3744 §4.2: on /dav/ and the home set too, where clients start discovery (#2417).
 func principalDiscovery[R any]() propTable[R] {
 	return propTable[R]{
-		// No trailing slash: that is how clients stored it before PROPFIND moved in-house.
+		// No trailing slash: clients have stored it that way.
 		{
 			name:    propCalendarHomeSet,
 			resolve: always[R](hrefsValue{ProjectBasePath}),
