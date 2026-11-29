@@ -19,7 +19,6 @@ package caldavtests
 import (
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 	"time"
 
@@ -501,18 +500,6 @@ func archive(t *testing.T, projectID int64) {
 func TestAccessPerMethodSavedFilter(t *testing.T) {
 	putHeaders := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}
 
-	savedFilter := func(t *testing.T, u *user.User, filter string) string {
-		t.Helper()
-		s := db.NewSession()
-		defer s.Close()
-		sf := &models.SavedFilter{
-			Title:   "caldav filter",
-			Filters: &models.TaskCollection{Filter: filter},
-		}
-		require.NoError(t, sf.Create(s, u))
-		require.NoError(t, s.Commit())
-		return "/dav/projects/" + strconv.FormatInt(-sf.ID-1, 10)
-	}
 	const matchingTasks = "due_date > '2023-01-01T00:00:00+00:00'"
 	const matchingNothing = "done = true"
 

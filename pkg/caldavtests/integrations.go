@@ -20,6 +20,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -152,4 +153,18 @@ func caldavDELETE(t *testing.T, e *echo.Echo, path string) *httptest.ResponseRec
 func caldavOPTIONS(t *testing.T, e *echo.Echo, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	return caldavRequest(t, e, http.MethodOptions, path, "", nil)
+}
+
+// savedFilter returns the href of a new saved filter of u.
+func savedFilter(t *testing.T, u *user.User, filter string) string {
+	t.Helper()
+	s := db.NewSession()
+	defer s.Close()
+	sf := &models.SavedFilter{
+		Title:   "caldav filter",
+		Filters: &models.TaskCollection{Filter: filter},
+	}
+	require.NoError(t, sf.Create(s, u))
+	require.NoError(t, s.Commit())
+	return "/dav/projects/" + strconv.FormatInt(-sf.ID-1, 10)
 }
