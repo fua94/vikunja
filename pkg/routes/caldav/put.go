@@ -83,4 +83,3 @@ func servePut(c *echo.Context, u *user.User, t target) error {
 	}
 	return c.NoContent(http.StatusNoContent)
 }
-
