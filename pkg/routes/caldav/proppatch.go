@@ -119,7 +119,7 @@ type propPatchResult struct {
 
 // Only a collection's calendar-color is settable; everything else gets
 // sabre/dav's 403 "polite refusal", which clients tolerate unlike caldav-go's 501.
-func handlePropPatch(c *echo.Context, body string, project *models.ProjectWithTasksAndBuckets, u *user.User, target propPatchTarget) error {
+func handlePropPatch(c *echo.Context, body string, project *models.Project, u *user.User, target propPatchTarget) error {
 	if len(body) > maxPropPatchBodySize {
 		return writeError(c, errBodyTooLarge)
 	}
@@ -140,7 +140,7 @@ func handlePropPatch(c *echo.Context, body string, project *models.ProjectWithTa
 		return writeError(c, err)
 	}
 
-	results, err := applyPropPatch(s, instructions, &project.Project, u, target)
+	results, err := applyPropPatch(s, instructions, project, u, target)
 	if err != nil {
 		_ = s.Rollback()
 		return writeError(c, err)
@@ -220,6 +220,14 @@ func canSetCalendarColor(s *xorm.Session, project *models.Project, u *user.User)
 		return false, nil
 	}
 	return denyArchived(project.CanUpdate(s, u))
+}
+
+// Project.CanUpdate reports archival through its error return; collapse that into a plain denial.
+func denyArchived(can bool, err error) (bool, error) {
+	if isError[models.ErrProjectIsArchived](err) {
+		return false, nil
+	}
+	return can, err
 }
 
 func writePropPatchResponse(c *echo.Context, results []propPatchResult) error {

@@ -21,8 +21,8 @@ import (
 	"strconv"
 	"strings"
 
+	caldavpkg "code.vikunja.io/api/pkg/caldav"
 	"code.vikunja.io/api/pkg/db"
-	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/user"
 
 	"github.com/labstack/echo/v5"
@@ -38,7 +38,7 @@ type homeSetTarget struct{}
 
 // Loaded without a permission check.
 type collectionTarget struct {
-	project *models.ProjectWithTasksAndBuckets
+	calendar caldavpkg.Calendar
 }
 
 type taskTarget struct {
@@ -82,22 +82,18 @@ func resolveProjects(c *echo.Context, _ *user.User) (target, error) {
 	if param == "" {
 		return homeSetTarget{}, nil
 	}
-	project, err := loadCollection(param)
+	calendar, err := loadCalendar(param)
 	if err != nil {
 		return nil, err
 	}
-	return collectionTarget{project: project}, nil
+	return collectionTarget{calendar: calendar}, nil
 }
 
 func resolveTask(c *echo.Context, _ *user.User) (target, error) {
-	// Pinned: /dav/projects//<uid>.ics routes here and serves the task from any collection.
-	project := &models.ProjectWithTasksAndBuckets{}
-	if param := c.Param("project"); param != "" {
-		var err error
-		project, err = loadCollection(param)
-		if err != nil {
-			return nil, err
-		}
+	// /dav/projects//<uid>.ics routes here too, with an empty project param.
+	calendar, err := loadCalendar(c.Param("project"))
+	if err != nil {
+		return nil, err
 	}
 
 	// Whether c.Param("task") arrives decoded depends on router config and on which
@@ -105,55 +101,23 @@ func resolveTask(c *echo.Context, _ *user.User) (target, error) {
 	esc := c.Request().URL.EscapedPath()
 	seg := esc[strings.LastIndex(esc, "/")+1:]
 	uid, err := url.PathUnescape(strings.TrimSuffix(seg, ".ics"))
-	if err != nil {
+	if err != nil || uid == "" {
 		return nil, errNotFound
 	}
 
 	return taskTarget{
-		collection: collectionTarget{project: project},
+		collection: collectionTarget{calendar: calendar},
 		uid:        uid,
 	}, nil
 }
 
-func loadCollection(param string) (*models.ProjectWithTasksAndBuckets, error) {
+func loadCalendar(param string) (caldavpkg.Calendar, error) {
 	id, err := strconv.ParseInt(param, 10, 64)
 	if err != nil {
-		return nil, models.ErrProjectDoesNotExist{}
-	}
-
-	if id == models.FavoritesPseudoProjectID {
-		return &models.ProjectWithTasksAndBuckets{Project: models.FavoritesPseudoProject}, nil
+		return nil, errNotFound
 	}
 
 	s := db.NewSession()
 	defer s.Close()
-
-	if id < models.FavoritesPseudoProjectID {
-		sf, err := models.GetSavedFilterSimpleByID(s, models.GetSavedFilterIDFromProjectID(id))
-		if err != nil {
-			return nil, err
-		}
-		return &models.ProjectWithTasksAndBuckets{Project: *sf.ToProject()}, nil
-	}
-
-	p, err := models.GetProjectSimpleByID(s, id)
-	if err != nil {
-		return nil, err
-	}
-	return &models.ProjectWithTasksAndBuckets{Project: *p}, nil
-}
-
-// newStorage is the only way the caldav-go storage gets built.
-func newStorage(u *user.User, t target) *VikunjaCaldavProjectStorage {
-	storage := &VikunjaCaldavProjectStorage{user: u, target: t}
-	switch t := t.(type) {
-	case homeSetTarget:
-		storage.project = &models.ProjectWithTasksAndBuckets{}
-	case collectionTarget:
-		storage.project = t.project
-	case taskTarget:
-		storage.project = t.collection.project
-		storage.task = &models.Task{UID: t.uid}
-	}
-	return storage
+	return caldavpkg.LoadCalendar(s, id)
 }

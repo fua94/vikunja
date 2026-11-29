@@ -72,14 +72,14 @@ func TestResolveTarget(t *testing.T) {
 		got, err := resolveFor(t, resolveProjects, projectPath(36), projectParams(36))
 		require.NoError(t, err)
 		require.IsType(t, collectionTarget{}, got)
-		assert.Equal(t, int64(36), got.(collectionTarget).project.ID)
+		assert.Equal(t, int64(36), got.(collectionTarget).calendar.Project().ID)
 	})
 
 	t.Run("favorites collection", func(t *testing.T) {
 		got, err := resolveFor(t, resolveProjects, projectPath(models.FavoritesPseudoProjectID), projectParams(models.FavoritesPseudoProjectID))
 		require.NoError(t, err)
 		require.IsType(t, collectionTarget{}, got)
-		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.(collectionTarget).project.ID)
+		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.(collectionTarget).calendar.Project().ID)
 	})
 
 	t.Run("saved filter collection", func(t *testing.T) {
@@ -88,7 +88,7 @@ func TestResolveTarget(t *testing.T) {
 		got, err := resolveFor(t, resolveProjects, projectPath(-2), projectParams(-2))
 		require.NoError(t, err)
 		require.IsType(t, collectionTarget{}, got)
-		project := got.(collectionTarget).project
+		project := got.(collectionTarget).calendar.Project()
 		assert.Equal(t, int64(-2), project.ID)
 		assert.Equal(t, "testfilter1", project.Title)
 	})
@@ -124,38 +124,38 @@ func TestResolveTarget(t *testing.T) {
 		require.IsType(t, taskTarget{}, got)
 		task := got.(taskTarget)
 		assert.Equal(t, "uid-caldav-test", task.uid)
-		assert.Equal(t, int64(36), task.collection.project.ID)
+		assert.Equal(t, int64(36), task.collection.calendar.Project().ID)
 	})
 
 	t.Run("task in a pseudo collection", func(t *testing.T) {
 		got, err := resolveFor(t, resolveTask, "/dav/projects/-1/uid.ics", taskParams(models.FavoritesPseudoProjectID, "uid"))
 		require.NoError(t, err)
-		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.(taskTarget).collection.project.ID)
+		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.(taskTarget).collection.calendar.Project().ID)
 	})
 }
 
 func TestNewStorage(t *testing.T) {
-	project := &models.ProjectWithTasksAndBuckets{Project: models.Project{ID: 36}}
+	db.LoadAndAssertFixtures(t)
+	calendar, err := loadCalendar("36")
+	require.NoError(t, err)
 
-	entry := newStorage(caldavFilterUser, entryTarget{})
-	assert.Nil(t, entry.project)
-	assert.Nil(t, entry.task)
-	assert.Equal(t, caldavFilterUser, entry.user)
+	for _, tc := range []target{
+		entryTarget{},
+		principalTarget{},
+		homeSetTarget{},
+	} {
+		storage := newStorage(caldavFilterUser, tc)
+		assert.Nil(t, storage.calendar)
+		assert.Empty(t, storage.uid)
+		assert.Equal(t, caldavFilterUser, storage.user)
+		assert.Equal(t, tc, storage.target)
+	}
 
-	principal := newStorage(caldavFilterUser, principalTarget{})
-	assert.Nil(t, principal.project)
-	assert.Equal(t, principalTarget{}, principal.target)
+	collection := newStorage(caldavFilterUser, collectionTarget{calendar: calendar})
+	assert.Same(t, calendar, collection.calendar)
+	assert.Empty(t, collection.uid)
 
-	homeSet := newStorage(caldavFilterUser, homeSetTarget{})
-	require.NotNil(t, homeSet.project)
-	assert.Zero(t, homeSet.project.ID)
-
-	collection := newStorage(caldavFilterUser, collectionTarget{project: project})
-	assert.Same(t, project, collection.project)
-	assert.Nil(t, collection.task)
-
-	task := newStorage(caldavFilterUser, taskTarget{collection: collectionTarget{project: project}, uid: "a/b"})
-	assert.Same(t, project, task.project)
-	require.NotNil(t, task.task)
-	assert.Equal(t, "a/b", task.task.UID)
+	task := newStorage(caldavFilterUser, taskTarget{collection: collectionTarget{calendar: calendar}, uid: "a/b"})
+	assert.Same(t, calendar, task.calendar)
+	assert.Equal(t, "a/b", task.uid)
 }

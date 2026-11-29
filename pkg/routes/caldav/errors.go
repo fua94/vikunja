@@ -24,6 +24,7 @@ import (
 	"code.vikunja.io/api/pkg/log"
 	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/richtext"
+	"code.vikunja.io/api/pkg/web/handler"
 	"github.com/labstack/echo/v5"
 )
 
@@ -43,16 +44,24 @@ func isError[T error](err error) bool {
 func errorStatus(err error) int {
 	switch {
 	case errors.Is(err, errNotFound),
+		errors.Is(err, caldavpkg.ErrNotFound),
 		isError[models.ErrProjectDoesNotExist](err),
 		isError[models.ErrSavedFilterDoesNotExist](err),
 		isError[models.ErrTaskDoesNotExist](err):
 		return http.StatusNotFound
 	case errors.Is(err, errForbidden),
+		errors.Is(err, caldavpkg.ErrUIDConflict),
+		errors.Is(err, caldavpkg.ErrMissingUID),
+		// DoCreate and friends only refuse once the action found the target readable.
+		isError[handler.ErrGenericForbidden](err),
 		isError[models.ErrProjectIsArchived](err),
 		// Pinned: caldav-go could not answer 400.
 		isError[models.ValidationHTTPError](err),
+		isError[models.ErrTaskCannotBeEmpty](err),
 		errors.Is(err, richtext.ErrTooManyTableCells):
 		return http.StatusForbidden
+	case errors.Is(err, caldavpkg.ErrPreconditionFailed):
+		return http.StatusPreconditionFailed
 	case errors.Is(err, errBodyTooLarge),
 		errors.Is(err, caldavpkg.ErrVCalendarTooLarge):
 		return http.StatusRequestEntityTooLarge
@@ -70,8 +79,14 @@ func writeError(c *echo.Context, err error) error {
 		log.Errorf("[CALDAV] %s %s: %v", c.Request().Method, c.Request().URL.Path, err)
 		return echo.NewHTTPError(status, "internal server error").Wrap(err)
 	}
-	if c.Request().Method == http.MethodHead {
+	if c.Request().Method == http.MethodHead || status == http.StatusPreconditionFailed {
 		return c.NoContent(status)
+	}
+	switch {
+	case errors.Is(err, caldavpkg.ErrUIDConflict):
+		return writeDAVError(c, status, calDAVName("no-uid-conflict"))
+	case errors.Is(err, caldavpkg.ErrMissingUID):
+		return writeDAVError(c, status, calDAVName("valid-calendar-object-resource"))
 	}
 	return c.String(status, http.StatusText(status))
 }

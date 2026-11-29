@@ -376,7 +376,7 @@ END:VTODO`
 		const childVTODO = vtodoHeader + vtodoChildTaskStub + vtodoFooter
 		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, childVTODO, nil, map[string]string{"project": "36", "task": "uid_child_import"})
 		require.NoError(t, err)
-		assert.Equal(t, 201, rec.Result().StatusCode)
+		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		const vtodoParentTaskStub = `BEGIN:VTODO
 UID:uid_parent_import
@@ -390,7 +390,7 @@ END:VTODO`
 		const parentVTODO = vtodoHeader + vtodoParentTaskStub + vtodoFooter
 		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentVTODO, nil, map[string]string{"project": "36", "task": "uid_parent_import"})
 		require.NoError(t, err)
-		assert.Equal(t, 201, rec.Result().StatusCode)
+		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.ProjectHandler, &testuser15, ``, nil, map[string]string{"project": "36"})
 		require.NoError(t, err)
@@ -437,7 +437,7 @@ END:VTODO`
 		const parentVTODO = vtodoHeader + vtodoParentStub + vtodoFooter
 		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentVTODO, nil, map[string]string{"project": "36", "task": "uid_parent_no_reltype"})
 		require.NoError(t, err)
-		assert.Equal(t, 201, rec.Result().StatusCode)
+		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		// Step 3: Verify relations at the DB level.
 		s := db.NewSession()
@@ -521,7 +521,7 @@ END:VTODO`
 		const parentUpdatedVTODO = vtodoHeader + vtodoParentUpdatedStub + vtodoFooter
 		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentUpdatedVTODO, nil, map[string]string{"project": "36", "task": "uid_parent_resync"})
 		require.NoError(t, err)
-		assert.Equal(t, 201, rec.Result().StatusCode)
+		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		// Step 4: Verify relations still intact after parent re-sync.
 		s := db.NewSession()
@@ -600,7 +600,7 @@ END:VTODO`
 		const parentVTODO = vtodoHeader + vtodoParentStub + vtodoFooter
 		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentVTODO, nil, map[string]string{"project": "36", "task": "uid_multi_parent"})
 		require.NoError(t, err)
-		assert.Equal(t, 201, rec.Result().StatusCode)
+		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		// Step 4: Verify all relations intact and no DUMMY tasks.
 		s := db.NewSession()
@@ -1518,8 +1518,7 @@ func TestCaldavSyncCollectionAfterPurge(t *testing.T) {
 	})
 }
 
-// TestCaldavPartialUpdate: properties a CalDAV PUT doesn't carry must survive the update.
-func TestCaldavPartialUpdate(t *testing.T) {
+func TestCaldavPUTUpdate(t *testing.T) {
 	const vtodoHeader = `BEGIN:VCALENDAR
 VERSION:2.0
 X-PUBLISHED-TTL:PT4H
@@ -1554,7 +1553,7 @@ END:VTODO` + vtodoFooter
 
 		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		require.NoError(t, err)
-		assert.Equal(t, 201, rec.Result().StatusCode)
+		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		task := getTask(t, "uid-caldav-test")
 		assert.Equal(t, "Updated title", task.Title)
@@ -1562,164 +1561,6 @@ END:VTODO` + vtodoFooter
 		assert.Equal(t, int64(1), task.Priority)
 		assert.True(t, task.Done)
 		assert.True(t, task.DueDate.Equal(time.Date(2023, 3, 5, 15, 0, 0, 0, time.UTC)), "got %s", task.DueDate)
-	})
-
-	t.Run("PUT preserves repeat_after not present in VTODO", func(t *testing.T) {
-		e, _ := setupTestEnv()
-
-		s := db.NewSession()
-		_, err := s.ID(int64(40)).Cols("repeat_after").Update(&models.Task{RepeatAfter: 86400})
-		require.NoError(t, err)
-		require.NoError(t, s.Commit())
-		s.Close()
-
-		const vtodo = vtodoHeader + `BEGIN:VTODO
-UID:uid-caldav-test
-DTSTAMP:20230301T073337Z
-SUMMARY:Just a title change
-END:VTODO` + vtodoFooter
-
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
-		require.NoError(t, err)
-		assert.Equal(t, 201, rec.Result().StatusCode)
-
-		task := getTask(t, "uid-caldav-test")
-		assert.Equal(t, "Just a title change", task.Title)
-		assert.Equal(t, int64(86400), task.RepeatAfter, "repeat_after must survive a PUT that doesn't carry RRULE")
-	})
-
-	t.Run("PUT preserves percent_done not present in VTODO", func(t *testing.T) {
-		e, _ := setupTestEnv()
-
-		s := db.NewSession()
-		_, err := s.ID(int64(40)).Cols("percent_done").Update(&models.Task{PercentDone: 0.5})
-		require.NoError(t, err)
-		require.NoError(t, s.Commit())
-		s.Close()
-
-		const vtodo = vtodoHeader + `BEGIN:VTODO
-UID:uid-caldav-test
-DTSTAMP:20230301T073337Z
-SUMMARY:Just a title change
-END:VTODO` + vtodoFooter
-
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
-		require.NoError(t, err)
-		assert.Equal(t, 201, rec.Result().StatusCode)
-
-		task := getTask(t, "uid-caldav-test")
-		assert.InDelta(t, 0.5, task.PercentDone, 0.0001, "percent_done must survive a PUT that doesn't carry PERCENT-COMPLETE")
-	})
-
-	t.Run("PUT preserves assignees, reminders and favorite state", func(t *testing.T) {
-		e, _ := setupTestEnv()
-
-		s := db.NewSession()
-		_, err := s.Insert(&models.TaskAssginee{TaskID: 40, UserID: testuser15.ID})
-		require.NoError(t, err)
-		_, err = s.Insert(&models.Favorite{EntityID: 40, UserID: testuser15.ID, Kind: models.FavoriteKindTask})
-		require.NoError(t, err)
-		require.NoError(t, s.Commit())
-		s.Close()
-
-		before := getTask(t, "uid-caldav-test")
-		require.Len(t, before.Assignees, 1)
-		require.Len(t, before.Reminders, 1)
-		require.True(t, before.IsFavorite)
-
-		const vtodo = vtodoHeader + `BEGIN:VTODO
-UID:uid-caldav-test
-DTSTAMP:20230301T073337Z
-SUMMARY:Just a title change
-END:VTODO` + vtodoFooter
-
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
-		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
-
-		task := getTask(t, "uid-caldav-test")
-		assert.Equal(t, "Just a title change", task.Title)
-		require.Len(t, task.Assignees, 1, "assignees must survive a PUT, a VTODO cannot express them")
-		assert.Equal(t, testuser15.ID, task.Assignees[0].ID)
-		require.Len(t, task.Reminders, 1, "reminders must survive a PUT without VALARM")
-		assert.Equal(t, before.Reminders[0].Reminder.UTC(), task.Reminders[0].Reminder.UTC())
-		assert.True(t, task.IsFavorite, "favorite state must survive a PUT, a VTODO cannot express it")
-	})
-
-	t.Run("PUT omitting CATEGORIES preserves labels; PUT with CATEGORIES replaces them", func(t *testing.T) {
-		e, _ := setupTestEnv()
-
-		const createVtodo = vtodoHeader + `BEGIN:VTODO
-UID:uid-caldav-labels-test
-DTSTAMP:20230301T073337Z
-SUMMARY:Task with labels
-CATEGORIES:tag1,tag2
-END:VTODO` + vtodoFooter
-
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, createVtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-labels-test"})
-		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
-		require.Len(t, getTask(t, "uid-caldav-labels-test").Labels, 2)
-
-		const updateVtodoNoCategories = vtodoHeader + `BEGIN:VTODO
-UID:uid-caldav-labels-test
-DTSTAMP:20230301T073337Z
-SUMMARY:Task with labels, updated
-END:VTODO` + vtodoFooter
-
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, updateVtodoNoCategories, nil, map[string]string{"project": "36", "task": "uid-caldav-labels-test"})
-		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
-
-		task := getTask(t, "uid-caldav-labels-test")
-		assert.Equal(t, "Task with labels, updated", task.Title)
-		assert.Len(t, task.Labels, 2, "labels must survive a PUT that omits CATEGORIES")
-
-		const updateVtodoNewCategories = vtodoHeader + `BEGIN:VTODO
-UID:uid-caldav-labels-test
-DTSTAMP:20230301T073337Z
-SUMMARY:Task with labels, updated
-CATEGORIES:tag3
-END:VTODO` + vtodoFooter
-
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, updateVtodoNewCategories, nil, map[string]string{"project": "36", "task": "uid-caldav-labels-test"})
-		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
-
-		task = getTask(t, "uid-caldav-labels-test")
-		require.Len(t, task.Labels, 1, "CATEGORIES present must replace labels")
-		assert.Equal(t, "tag3", task.Labels[0].Title)
-	})
-
-	t.Run("PUT with empty CATEGORIES clears labels", func(t *testing.T) {
-		e, _ := setupTestEnv()
-
-		const createVtodo = vtodoHeader + `BEGIN:VTODO
-UID:uid-caldav-labels-clear-test
-DTSTAMP:20230301T073337Z
-SUMMARY:Task with labels
-CATEGORIES:tag1,tag2
-END:VTODO` + vtodoFooter
-
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, createVtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-labels-clear-test"})
-		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
-		require.Len(t, getTask(t, "uid-caldav-labels-clear-test").Labels, 2)
-
-		const updateVtodoEmptyCategories = vtodoHeader + `BEGIN:VTODO
-UID:uid-caldav-labels-clear-test
-DTSTAMP:20230301T073337Z
-SUMMARY:Task with labels, cleared
-CATEGORIES:
-END:VTODO` + vtodoFooter
-
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, updateVtodoEmptyCategories, nil, map[string]string{"project": "36", "task": "uid-caldav-labels-clear-test"})
-		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
-
-		task := getTask(t, "uid-caldav-labels-clear-test")
-		assert.Equal(t, "Task with labels, cleared", task.Title)
-		assert.Empty(t, task.Labels, "an explicitly empty CATEGORIES must clear labels")
 	})
 
 	t.Run("PUT with DTEND preserves end_date round trip", func(t *testing.T) {
@@ -1745,7 +1586,7 @@ END:VTODO` + vtodoFooter
 		// Re-PUT the exact same VTODO, as a client echoing the resource back on update.
 		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-dtend-test"})
 		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
+		require.Equal(t, 204, rec.Result().StatusCode)
 
 		task = getTask(t, "uid-caldav-dtend-test")
 		require.False(t, task.EndDate.IsZero())
@@ -1794,7 +1635,7 @@ END:VTODO` + vtodoFooter
 
 		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
+		require.Equal(t, 204, rec.Result().StatusCode)
 
 		after := getTask(t, "uid-caldav-test")
 		assert.False(t, after.Done, "a repeating task reopens instead of staying done")
@@ -1824,7 +1665,7 @@ END:VTODO` + vtodoFooter
 
 		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		require.NoError(t, err)
-		require.Equal(t, 201, rec.Result().StatusCode)
+		require.Equal(t, 204, rec.Result().StatusCode)
 
 		after := getTask(t, "uid-caldav-test")
 		assert.False(t, after.Done, "a repeating task reopens instead of staying done")

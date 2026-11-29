@@ -123,7 +123,7 @@ func TestTaskUIDHrefRoundTrip(t *testing.T) {
 			t.Run("multiget resolves the href", func(t *testing.T) {
 				setup(t)
 
-				resources, err := storageFor(caldavFilterUser, caldavHrefProjectID).GetResourcesByList([]string{href})
+				resources, err := storageFor(t, caldavFilterUser, caldavHrefProjectID).GetResourcesByList([]string{href})
 				require.NoError(t, err)
 				require.Len(t, resources, 1, "the server must resolve the href it emitted")
 				assert.Equal(t, href, resources[0].Path)
@@ -171,7 +171,7 @@ func TestGetResourcesByList_MalformedEscape(t *testing.T) {
 
 	insertTaskWithUID(t, "uid-caldav-%zz", 98)
 
-	resources, err := storageFor(caldavFilterUser, caldavHrefProjectID).
+	resources, err := storageFor(t, caldavFilterUser, caldavHrefProjectID).
 		GetResourcesByList([]string{"/dav/projects/36/uid-caldav-%zz.ics"})
 	require.NoError(t, err)
 	assert.Empty(t, resources, "an href that is not valid percent-encoding is not an href we emitted")

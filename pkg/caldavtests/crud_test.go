@@ -23,9 +23,13 @@ import (
 	"testing"
 	"time"
 
+	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/models"
+
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"xorm.io/builder"
 )
 
 func TestCRUDCreate(t *testing.T) {
@@ -235,9 +239,15 @@ func TestGETNonCalendarResources(t *testing.T) {
 	t.Run("home set", func(t *testing.T) {
 		e := setupTestEnv(t)
 
-		rec := caldavGET(t, e, "/dav/projects")
+		for _, method := range []string{
+			http.MethodGet,
+			http.MethodHead,
+		} {
+			rec := caldavRequest(t, e, method, "/dav/projects", "", nil)
 
-		assert.Equal(t, http.StatusInternalServerError, rec.Code, "Body:\n%s", rec.Body.String())
+			assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, "%s. Body:\n%s", method, rec.Body.String())
+			assert.Equal(t, allowHomeSet, rec.Header().Get("Allow"), method)
+		}
 	})
 
 	// An empty calendar body with an empty ETag and a zero Last-Modified.
@@ -407,18 +417,17 @@ func TestPUTUpdatePreconditions(t *testing.T) {
 		{
 			name:    "no headers",
 			headers: func(string) map[string]string { return nil },
-			// caldav-go answers an update with 201 rather than 200/204.
-			status: http.StatusCreated,
+			status:  http.StatusNoContent,
 		},
 		{
 			name:    "matching If-Match",
 			headers: func(etag string) map[string]string { return map[string]string{"If-Match": etag} },
-			status:  http.StatusCreated,
+			status:  http.StatusNoContent,
 		},
 		{
 			name:    "If-Match star",
 			headers: func(string) map[string]string { return map[string]string{"If-Match": "*"} },
-			status:  http.StatusCreated,
+			status:  http.StatusNoContent,
 		},
 		{
 			name:    "stale If-Match",
@@ -442,7 +451,7 @@ func TestPUTUpdatePreconditions(t *testing.T) {
 			rec := caldavPUTWith(t, e, path, NewVTodo(uid, "Updated").Build(), tc.headers(etag))
 
 			require.Equal(t, tc.status, rec.Code, "Body:\n%s", rec.Body.String())
-			updated := tc.status == http.StatusCreated
+			updated := tc.status == http.StatusNoContent
 			assertETagHeader(t, rec, updated)
 			if updated {
 				assertSummary(t, e, path, "Updated")
@@ -478,9 +487,58 @@ func TestPUTOnCollection(t *testing.T) {
 
 		rec := caldavPUT(t, e, "/dav/projects/36", NewVTodo("uid-caldav-test", "Overwritten via collection").Build())
 
-		require.Equal(t, http.StatusCreated, rec.Code, "Body:\n%s", rec.Body.String())
+		require.Equal(t, http.StatusNoContent, rec.Code, "Body:\n%s", rec.Body.String())
 		assertETagHeader(t, rec, true)
 		assertSummary(t, e, taskHref, "Overwritten via collection")
+	})
+
+	t.Run("existing UID with the stored ETag in If-Match", func(t *testing.T) {
+		e := setupTestEnv(t)
+		etag := caldavGET(t, e, taskHref).Header().Get("ETag")
+		require.NotEmpty(t, etag)
+
+		// The body's DTSTAMP has nothing to do with the stored task's ETag.
+		body := NewVTodo("uid-caldav-test", "Matched via collection").DtStamp(time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)).Build()
+		rec := caldavPUTWith(t, e, "/dav/projects/36", body, map[string]string{"If-Match": etag})
+
+		require.Equal(t, http.StatusNoContent, rec.Code, "Body:\n%s", rec.Body.String())
+		assertSummary(t, e, taskHref, "Matched via collection")
+	})
+
+	t.Run("body without UID creates a task", func(t *testing.T) {
+		e := setupTestEnv(t)
+
+		s := db.NewSession()
+		uidless := &models.Task{
+			Title:       "Task without uid",
+			ProjectID:   36,
+			Index:       999,
+			CreatedByID: testuser15.ID,
+		}
+		_, err := s.Insert(uidless)
+		require.NoError(t, err)
+		require.NoError(t, s.Commit())
+		s.Close()
+
+		body := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VTODO\r\nSUMMARY:Created without uid\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+		rec := caldavPUT(t, e, "/dav/projects/36", body)
+
+		require.Equal(t, http.StatusCreated, rec.Code, "Body:\n%s", rec.Body.String())
+		assertETagHeader(t, rec, true)
+
+		s = db.NewSession()
+		defer s.Close()
+		stored, err := models.GetTaskByIDSimple(s, uidless.ID)
+		require.NoError(t, err)
+		assert.Equal(t, "Task without uid", stored.Title)
+		created := &models.Task{}
+		has, err := s.Where(builder.Eq{
+			"title":      "Created without uid",
+			"project_id": 36,
+		}).Get(created)
+		require.NoError(t, err)
+		require.True(t, has)
+		assert.NotEmpty(t, created.UID)
 	})
 
 	t.Run("home set", func(t *testing.T) {
@@ -488,7 +546,8 @@ func TestPUTOnCollection(t *testing.T) {
 
 		rec := caldavPUT(t, e, "/dav/projects", NewVTodo("put-on-home", "Via home").Build())
 
-		assert.Equal(t, http.StatusNotFound, rec.Code, "Body:\n%s", rec.Body.String())
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, "Body:\n%s", rec.Body.String())
+		assert.Equal(t, allowHomeSet, rec.Header().Get("Allow"))
 		assertETagHeader(t, rec, false)
 	})
 }
@@ -593,7 +652,8 @@ func TestDELETE(t *testing.T) {
 
 		rec := caldavDELETE(t, e, "/dav/projects")
 
-		assert.Equal(t, http.StatusInternalServerError, rec.Code, "Body:\n%s", rec.Body.String())
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, "Body:\n%s", rec.Body.String())
+		assert.Equal(t, allowHomeSet, rec.Header().Get("Allow"))
 	})
 
 	t.Run("stale If-Match", func(t *testing.T) {
@@ -620,4 +680,62 @@ func TestDELETE(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, caldavGET(t, e, taskHref).Code)
 		})
 	}
+}
+
+func TestConditionalGET(t *testing.T) {
+	e := setupTestEnv(t)
+
+	for _, path := range []string{
+		taskHref,
+		"/dav/projects/36",
+	} {
+		etag := caldavGET(t, e, path).Header().Get("ETag")
+		require.NotEmpty(t, etag, path)
+
+		tests := []struct {
+			name        string
+			ifNoneMatch string
+			status      int
+		}{
+			{
+				name:        "matching",
+				ifNoneMatch: etag,
+				status:      http.StatusNotModified,
+			},
+			{
+				name:        "stale",
+				ifNoneMatch: `"stale"`,
+				status:      http.StatusOK,
+			},
+		}
+		for _, tc := range tests {
+			for _, method := range []string{
+				http.MethodGet,
+				http.MethodHead,
+			} {
+				t.Run(path+" "+method+" "+tc.name, func(t *testing.T) {
+					rec := caldavRequest(t, e, method, path, "", map[string]string{"If-None-Match": tc.ifNoneMatch})
+
+					assert.Equal(t, tc.status, rec.Code)
+					assert.Equal(t, etag, rec.Header().Get("ETag"))
+					if tc.status == http.StatusNotModified {
+						assert.Empty(t, rec.Body.String())
+					}
+				})
+			}
+		}
+	}
+
+	t.Run("missing task", func(t *testing.T) {
+		rec := caldavRequest(t, e, http.MethodGet, "/dav/projects/36/nonexistent-uid.ics", "", map[string]string{"If-None-Match": "*"})
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+	})
+
+	t.Run("task the user cannot read", func(t *testing.T) {
+		rec := caldavRequest(t, e, http.MethodGet, taskHref, "", map[string]string{
+			"If-None-Match": "*",
+			"Authorization": basicAuthHeader(testuser1.Username, fixturePassword),
+		})
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+	})
 }
