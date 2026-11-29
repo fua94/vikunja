@@ -190,7 +190,7 @@ func calendarUserAddress[R any]() propDef[R] {
 	}
 }
 
-// RFC 4791 §6.2.1, RFC 3744 §4.2: principal properties; /dav/ has them too because discovery starts there.
+// RFC 4791 §6.2.1, RFC 3744 §4.2: on /dav/ and the home set too, where clients start discovery (#2417).
 func principalDiscovery[R any]() propTable[R] {
 	return propTable[R]{
 		// No trailing slash: that is how clients stored it before PROPFIND moved in-house.
@@ -285,7 +285,7 @@ type homeSetResource struct{ href string }
 
 func (r *homeSetResource) ownHref() string { return r.href }
 
-var homeSetProps = propTable[*homeSetResource]{
+var homeSetProps = append(propTable[*homeSetResource]{
 	{
 		name:    propResourceType,
 		resolve: always[*homeSetResource](elementsValue{collectionType}),
@@ -306,7 +306,7 @@ var homeSetProps = propTable[*homeSetResource]{
 		name:    propGetContentType,
 		resolve: always[*homeSetResource](textValue(contentTypeCollection)),
 	},
-}
+}, principalDiscovery[*homeSetResource]()...)
 
 func (r *homeSetResource) answer(ctx propContext, req propfindRequest) msResponse {
 	return homeSetProps.answer(ctx, r, r.href, req)
