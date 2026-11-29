@@ -68,7 +68,7 @@ func errorStatus(err error) int {
 		// DoCreate and friends only refuse once the action found the target readable.
 		isError[handler.ErrGenericForbidden](err),
 		isError[models.ErrProjectIsArchived](err),
-		// Pinned: caldav-go could not answer 400.
+		// Pinned: a refused write answers 403, not 400.
 		isError[models.ValidationHTTPError](err),
 		isError[models.ErrTaskCannotBeEmpty](err),
 		errors.Is(err, richtext.ErrTooManyTableCells):
