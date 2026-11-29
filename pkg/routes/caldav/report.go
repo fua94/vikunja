@@ -200,64 +200,73 @@ func (p *reportParser) openFilterElement(t xml.StartElement) error {
 }
 
 func serveReport(c *echo.Context, u *user.User, t target) error {
-	// They hold no calendar data, so no report applies to them.
-	if targetCalendar(t) == nil {
+	var ms multistatus
+	switch t := t.(type) {
+	case collectionTarget:
+		body, err := readBody(c, u, t, maxReportBodySize)
+		if err != nil {
+			return writeError(c, err)
+		}
+		ms, err = reportOnCalendar(u, t.calendar, string(body))
+		if err != nil {
+			return writeError(c, err)
+		}
+	case taskTarget:
+		// Before the body: a missing object answers 404 whatever the body holds.
+		object, err := objectResource(u, t)
+		if err != nil {
+			return writeError(c, err)
+		}
+		body, err := readBody(c, u, t, maxReportBodySize)
+		if err != nil {
+			return writeError(c, err)
+		}
+		ms, err = reportOnObject(u, object, string(body))
+		if err != nil {
+			return writeError(c, err)
+		}
+	default:
+		// They hold no calendar data, so no report applies to them.
 		return methodNotAllowed(c, u, t)
-	}
-
-	body, err := readBody(c, u, t, maxReportBodySize)
-	if err != nil {
-		return writeError(c, err)
-	}
-
-	ms, err := report(u, t, string(body))
-	if err != nil {
-		return writeError(c, err)
 	}
 	ms.minimal = prefersMinimal(c.Request().Header)
 	return writeMultistatus(c, ms)
 }
 
-func report(u *user.User, t target, body string) (multistatus, error) {
-	ctx := propContext{principal: principalPathForUser(u.Username)}
-
-	switch t := t.(type) {
-	case collectionTarget:
-		req, err := parseReport(body)
-		if err != nil {
-			return multistatus{}, err
-		}
-		switch req := req.(type) {
-		case multigetRequest:
-			return answerMultiget(ctx, u, t.calendar, req)
-		case calendarQueryRequest:
-			return answerCalendarQuery(ctx, u, t.calendar, req)
-		case syncCollectionRequest:
-			return answerSyncCollection(ctx, u, t.calendar, req)
-		}
-	case taskTarget:
-		// Before the body is parsed: a missing object answers 404 whatever was asked.
-		resource, err := objectResource(u, t)
-		if err != nil {
-			return multistatus{}, err
-		}
-		req, err := parseReport(body)
-		if err != nil {
-			return multistatus{}, err
-		}
-		// Pinned: a query or multiget on an object answers the object, whatever the filter or hrefs.
-		var props propfindRequest
-		switch req := req.(type) {
-		case multigetRequest:
-			props = req.props
-		case calendarQueryRequest:
-			props = req.props
-		default:
-			return multistatus{}, errUnsupportedReport
-		}
-		return multistatus{responses: []msResponse{resource.answer(ctx, props)}}, nil
+func reportOnCalendar(u *user.User, calendar caldavpkg.Calendar, body string) (multistatus, error) {
+	req, err := parseReport(body)
+	if err != nil {
+		return multistatus{}, err
 	}
-	return multistatus{}, fmt.Errorf("unhandled caldav report target %T", t)
+	ctx := propContext{principal: principalPathForUser(u.Username)}
+	switch req := req.(type) {
+	case multigetRequest:
+		return answerMultiget(ctx, u, calendar, req)
+	case calendarQueryRequest:
+		return answerCalendarQuery(ctx, u, calendar, req)
+	case syncCollectionRequest:
+		return answerSyncCollection(ctx, u, calendar, req)
+	}
+	return multistatus{}, fmt.Errorf("unhandled caldav report %T", req)
+}
+
+// Pinned: a query or multiget on an object answers the object, whatever the filter or hrefs.
+func reportOnObject(u *user.User, object *taskResource, body string) (multistatus, error) {
+	req, err := parseReport(body)
+	if err != nil {
+		return multistatus{}, err
+	}
+	var props propfindRequest
+	switch req := req.(type) {
+	case multigetRequest:
+		props = req.props
+	case calendarQueryRequest:
+		props = req.props
+	default:
+		return multistatus{}, errUnsupportedReport
+	}
+	ctx := propContext{principal: principalPathForUser(u.Username)}
+	return multistatus{responses: []msResponse{object.answer(ctx, props)}}, nil
 }
 
 func answerMultiget(ctx propContext, u *user.User, calendar caldavpkg.Calendar, req multigetRequest) (multistatus, error) {

@@ -18,7 +18,10 @@ package caldavtests
 
 import (
 	"encoding/xml"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	ics "github.com/arran4/golang-ical"
@@ -292,5 +295,67 @@ func TestReportCalendarQueryFilters(t *testing.T) {
 			require.Equal(t, 207, rec.Code, "Body:\n%s", rec.Body.String())
 			assertDAVResponses(t, rec, etagOnly(tc.hrefs...))
 		})
+	}
+}
+
+// The access decision comes before the body: a bad body must not tell an unreadable
+// target from a missing one, and neither of them reads it at all.
+func TestReportDecidesAccessBeforeReadingTheBody(t *testing.T) {
+	bodies := map[string]func() io.Reader{
+		"malformed body": func() io.Reader { return strings.NewReader("this is not xml") },
+		"oversized body": func() io.Reader {
+			return strings.NewReader(ReportCalendarQuery + strings.Repeat(" ", 1<<20))
+		},
+		"unreadable body": func() io.Reader { return errReader{} },
+	}
+	targets := []struct {
+		name string
+		path string
+		// per body; nil means 404 for every one
+		want map[string]int
+	}{
+		{
+			name: "unreadable collection",
+			path: "/dav/projects/1",
+		},
+		{
+			name: "unreadable object",
+			path: "/dav/projects/1/uid-caldav-test.ics",
+		},
+		{
+			name: "missing collection",
+			path: "/dav/projects/99999",
+		},
+		{
+			name: "missing object",
+			path: "/dav/projects/36/does-not-exist.ics",
+		},
+		{
+			name: "readable collection",
+			path: "/dav/projects/36",
+			want: map[string]int{
+				"malformed body":  http.StatusBadRequest,
+				"oversized body":  http.StatusRequestEntityTooLarge,
+				"unreadable body": http.StatusBadRequest,
+			},
+		},
+	}
+
+	e := setupTestEnv(t)
+	for _, target := range targets {
+		for name, body := range bodies {
+			t.Run(target.name+" "+name, func(t *testing.T) {
+				req := httptest.NewRequest("REPORT", target.path, body())
+				req.Header.Set("Authorization", basicAuthHeader(testuser15.Username, fixturePassword))
+				rec := httptest.NewRecorder()
+				e.ServeHTTP(rec, req)
+
+				want := http.StatusNotFound
+				if target.want != nil {
+					want = target.want[name]
+				}
+				assert.Equal(t, want, rec.Code, "Body:\n%s", rec.Body.String())
+			})
+		}
 	}
 }
