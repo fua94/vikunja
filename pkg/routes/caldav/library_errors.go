@@ -17,29 +17,18 @@
 package caldav
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/samedi/caldav-go/errs"
 )
 
-// caldav-go answers 500 for anything but its own sentinels; both go with the library.
+// caldav-go answers 500 for anything but its own sentinels; this goes with the library.
 func toLibraryError(err error) error {
 	switch errorStatus(err) {
 	case http.StatusNotFound:
 		return errs.ResourceNotFoundError
 	case http.StatusForbidden:
 		return errs.ForbiddenError
-	}
-	return err
-}
-
-func fromLibraryError(err error) error {
-	switch {
-	case errors.Is(err, errs.ResourceNotFoundError):
-		return errNotFound
-	case errors.Is(err, errs.ForbiddenError):
-		return errForbidden
 	}
 	return err
 }
