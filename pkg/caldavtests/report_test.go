@@ -211,13 +211,10 @@ func project36TaskHrefs() []string {
 func TestReportCalendarMultigetMissingAndForeignHrefs(t *testing.T) {
 	e := setupTestEnv(t)
 	const missing = "/dav/projects/36/nonexistent-uid.ics"
+	// Exists and is readable, but lives outside the requested collection (GHSA-48ch-p4gq-x46x).
+	const outside = "/dav/projects/38/uid-caldav-test-child-task-2.ics"
 
-	rec := caldavREPORT(t, e, "/dav/projects/36", ReportCalendarMultiget(
-		taskHref,
-		missing,
-		// Exists and is readable, but lives outside the requested collection: silently skipped.
-		"/dav/projects/38/uid-caldav-test-child-task-2.ics",
-	))
+	rec := caldavREPORT(t, e, "/dav/projects/36", ReportCalendarMultiget(taskHref, missing, outside))
 
 	require.Equal(t, 207, rec.Code, "Body:\n%s", rec.Body.String())
 	assertDAVResponses(t, rec, []expectedDAVResponse{
@@ -232,6 +229,10 @@ func TestReportCalendarMultigetMissingAndForeignHrefs(t *testing.T) {
 			href:   missing,
 			status: http.StatusNotFound,
 		},
+		{
+			href:   outside,
+			status: http.StatusNotFound,
+		},
 	})
 }
 
@@ -243,8 +244,8 @@ func TestReportUnknownType(t *testing.T) {
   <C:time-range start="20060104T140000Z" end="20060105T220000Z"/>
 </C:free-busy-query>`)
 
-	assert.Equal(t, http.StatusPreconditionFailed, rec.Code)
-	assert.Empty(t, rec.Body.String())
+	// RFC 3253 §3.6
+	assertDAVError(t, rec, http.StatusForbidden, davName("supported-report"))
 }
 
 func TestReportCalendarQueryFilters(t *testing.T) {
@@ -258,9 +259,13 @@ func TestReportCalendarQueryFilters(t *testing.T) {
 			hrefs: project36TaskHrefs(),
 		},
 		{
-			// No fixture task falls into this range; time-range is not evaluated for VTODOs.
-			name:   "time-range",
+			// Every fixture task is due 2023-03-01 15:00 UTC.
+			name:   "time-range after the due dates",
 			filter: `<C:time-range start="20300101T000000Z" end="20300102T000000Z"/>`,
+		},
+		{
+			name:   "time-range around the due dates",
+			filter: `<C:time-range start="20230301T000000Z" end="20230302T000000Z"/>`,
 			hrefs:  project36TaskHrefs(),
 		},
 		{

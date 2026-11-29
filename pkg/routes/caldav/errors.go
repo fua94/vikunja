@@ -37,6 +37,16 @@ var (
 	errBodyTooLarge  = errors.New("caldav: request body too large")
 )
 
+// preconditionError is a request failing a DAV or CalDAV precondition.
+type preconditionError struct {
+	precondition xml.Name
+	reason       string
+}
+
+func (e preconditionError) Error() string {
+	return "caldav: " + e.precondition.Local + ": " + e.reason
+}
+
 func isError[T error](err error) bool {
 	var target T
 	return errors.As(err, &target)
@@ -54,6 +64,7 @@ func errorStatus(err error) int {
 		errors.Is(err, caldavpkg.ErrUIDConflict),
 		errors.Is(err, caldavpkg.ErrMissingUID),
 		errors.Is(err, caldavpkg.ErrInvalidSyncToken),
+		isError[preconditionError](err),
 		// DoCreate and friends only refuse once the action found the target readable.
 		isError[handler.ErrGenericForbidden](err),
 		isError[models.ErrProjectIsArchived](err),
@@ -93,7 +104,10 @@ func writeError(c *echo.Context, err error) error {
 
 // failedPrecondition names the RFC 4918 §16 precondition err fails, if any.
 func failedPrecondition(err error) (xml.Name, bool) {
+	var failed preconditionError
 	switch {
+	case errors.As(err, &failed):
+		return failed.precondition, true
 	case errors.Is(err, caldavpkg.ErrUIDConflict):
 		return calDAVName("no-uid-conflict"), true
 	case errors.Is(err, caldavpkg.ErrMissingUID):

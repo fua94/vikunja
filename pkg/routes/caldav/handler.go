@@ -83,6 +83,8 @@ func handle(c *echo.Context, resolve targetResolver) error {
 		return servePut(c, u, t)
 	case "PROPFIND":
 		return servePropfind(c, u, t)
+	case "REPORT":
+		return serveReport(c, u, t)
 	}
 
 	switch t := t.(type) {
@@ -114,17 +116,6 @@ func serveProjects(c *echo.Context, u *user.User, t target) error {
 	storage := newStorage(u, t)
 	body := readAndLogBody(c)
 	collection, isCollection := t.(collectionTarget)
-
-	// RFC 6578: intercept sync-collection REPORT before caldav-go sees it.
-	// caldav-go returns 412 (empty body) for unknown REPORT types, which causes
-	// iOS to silently stop syncing after the initial account add.
-	if c.Request().Method == "REPORT" && strings.Contains(string(body), "sync-collection") {
-		if !isCollection {
-			return writeError(c, errNotFound)
-		}
-		log.Debugf("[CALDAV] sync-collection REPORT for project %d by user %s", collection.calendar.Project().ID, u.Username)
-		return handleSyncCollectionReport(c, string(body), u, collection.calendar)
-	}
 
 	if !isCollection {
 		// Pinned: no PROPPATCH special case for the home set.

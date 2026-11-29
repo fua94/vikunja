@@ -228,21 +228,29 @@ func propfindResources(u *user.User, t target, deep bool) ([]davResource, error)
 		}
 		return resources, nil
 	case taskTarget:
-		calendar := t.collection.calendar
-		info, err := caldavpkg.GetCalendar(calendar, u)
-		if err != nil {
-			return nil, err
-		}
-		task, err := caldavpkg.GetObject(calendar, u, t.uid)
+		resource, err := objectResource(u, t)
 		if err != nil {
 			return nil, err
 		}
 		// A task has no members, so Depth: 1 answers like Depth: 0.
-		return []davResource{&taskResource{
-			href:  taskURL(calendar.Project().ID, task),
-			task:  task,
-			owner: info.Owner,
-		}}, nil
+		return []davResource{resource}, nil
 	}
 	return nil, fmt.Errorf("unhandled caldav target %T", t)
+}
+
+func objectResource(u *user.User, t taskTarget) (*taskResource, error) {
+	calendar := t.collection.calendar
+	info, err := caldavpkg.GetCalendar(calendar, u)
+	if err != nil {
+		return nil, err
+	}
+	task, err := caldavpkg.GetObject(calendar, u, t.uid)
+	if err != nil {
+		return nil, err
+	}
+	return &taskResource{
+		href:  taskURL(calendar.Project().ID, task),
+		task:  task,
+		owner: info.Owner,
+	}, nil
 }

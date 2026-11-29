@@ -50,3 +50,22 @@ func taskURL(collectionProjectID int64, task *models.Task) string {
 func encodeURIPathSegment(segment string) string {
 	return strings.ReplaceAll(url.PathEscape(segment), "&", "%26")
 }
+
+// memberUID is the UID a member href of the collection names; other hrefs name
+// none of its members (RFC 4791 §7.9).
+func memberUID(collectionProjectID int64, href string) (string, bool) {
+	name, isMember := strings.CutPrefix(href, collectionHref(collectionProjectID)+"/")
+	if !isMember || strings.Contains(name, "/") {
+		return "", false
+	}
+	name, isObject := strings.CutSuffix(name, ".ics")
+	if !isObject {
+		return "", false
+	}
+	// echo does not decode path params either, so hrefs travel percent-encoded end to end.
+	uid, err := url.PathUnescape(name)
+	if err != nil || uid == "" {
+		return "", false
+	}
+	return uid, true
+}
