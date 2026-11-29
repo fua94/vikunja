@@ -641,14 +641,42 @@ func TestReportCalendarQueryTimeRange(t *testing.T) {
 	})
 }
 
-// Only VCALENDAR > VTODO comp-filters, time-ranges on the VTODO and prop-filters are evaluated.
-func TestReportCalendarQueryUnsupportedFilter(t *testing.T) {
-	e := setupTestEnv(t)
-
-	rec := caldavREPORT(t, e, "/dav/projects/36", `<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+func TestReportCalendarQueryOtherComponents(t *testing.T) {
+	query := func(compFilter string) string {
+		return `<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
   <D:prop><D:getetag/></D:prop>
-  <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter>
-</C:calendar-query>`)
+  <C:filter><C:comp-filter name="VCALENDAR">` + compFilter + `</C:comp-filter></C:filter>
+</C:calendar-query>`
+	}
 
-	assertDAVError(t, rec, calName("supported-filter"))
+	e := setupTestEnv(t)
+	for _, tc := range []struct {
+		name       string
+		compFilter string
+		hrefs      []string
+	}{
+		{
+			// Clients that query events on every calendar get nothing, not an error.
+			name:       "events",
+			compFilter: `<C:comp-filter name="VEVENT"/>`,
+		},
+		{
+			name:       "no events",
+			compFilter: `<C:comp-filter name="VEVENT"><C:is-not-defined/></C:comp-filter>`,
+			hrefs:      project36TaskHrefs(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := caldavREPORT(t, e, "/dav/projects/36", query(tc.compFilter))
+
+			require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+			assertDAVResponses(t, rec, etagOnly(tc.hrefs...))
+		})
+	}
+
+	t.Run("a filter below the VTODO fails supported-filter", func(t *testing.T) {
+		rec := caldavREPORT(t, e, "/dav/projects/36", calendarQueryWithTodoFilter(`<C:comp-filter name="VALARM"/>`))
+
+		assertDAVError(t, rec, calName("supported-filter"))
+	})
 }

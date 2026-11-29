@@ -52,6 +52,8 @@ func unsupportedFilter(format string, args ...any) error {
 type calendarFilter struct {
 	// All must match; without any every task does.
 	todos []todoFilter
+	// Set by a comp-filter asking for a component no object holds, e.g. VEVENT.
+	matchesNothing bool
 }
 
 type todoFilter struct {
@@ -110,6 +112,15 @@ func (e *xmlElement) calDAVChildren() []*xmlElement {
 	return children
 }
 
+func (e *xmlElement) hasChild(local string) bool {
+	for _, child := range e.calDAVChildren() {
+		if child.name.Local == local {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *xmlElement) isCompFilter(component string) bool {
 	name, _ := e.attr("name")
 	return e.name.Local == "comp-filter" && strings.EqualFold(name, component)
@@ -122,8 +133,19 @@ func parseFilter(el *xmlElement) (calendarFilter, error) {
 			return calendarFilter{}, unsupportedFilter("%s in the filter", calendar)
 		}
 		for _, comp := range calendar.calDAVChildren() {
-			if !comp.isCompFilter("VTODO") {
+			if comp.name.Local != "comp-filter" {
 				return calendarFilter{}, unsupportedFilter("%s in VCALENDAR", comp)
+			}
+			// RFC 4791 §9.7.1: every object lacks any component but its VTODO.
+			if !comp.isCompFilter("VTODO") {
+				if !comp.hasChild("is-not-defined") {
+					filter.matchesNothing = true
+				}
+				continue
+			}
+			if comp.hasChild("is-not-defined") {
+				filter.matchesNothing = true
+				continue
 			}
 			todo, err := parseTodoFilter(comp)
 			if err != nil {
@@ -271,6 +293,9 @@ func (r timeRange) overlaps(d caldavpkg.TodoDates) bool {
 }
 
 func (f calendarFilter) matches(r *taskResource) bool {
+	if f.matchesNothing {
+		return false
+	}
 	candidate := &queryCandidate{resource: r}
 	for _, todo := range f.todos {
 		if !todo.matches(candidate) {

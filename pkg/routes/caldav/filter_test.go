@@ -340,6 +340,11 @@ func TestParseFilterRejects(t *testing.T) {
 			precondition: "supported-filter",
 		},
 		{
+			name:         "calendar is-not-defined",
+			filter:       `<C:comp-filter name="VCALENDAR"><C:is-not-defined/></C:comp-filter>`,
+			precondition: "supported-filter",
+		},
+		{
 			name:         "component in a todo",
 			filter:       inTodo(`<C:comp-filter name="VALARM"/>`),
 			precondition: "supported-filter",
@@ -417,6 +422,21 @@ func TestFilterMatches(t *testing.T) {
 			name:    "todo",
 			filter:  inTodo(``),
 			matches: true,
+		},
+		{
+			name:    "event",
+			filter:  `<C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"><C:time-range start="20260101T000000Z"/></C:comp-filter></C:comp-filter>`,
+			matches: false,
+		},
+		{
+			name:    "no event",
+			filter:  `<C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"><C:is-not-defined/></C:comp-filter></C:comp-filter>`,
+			matches: true,
+		},
+		{
+			name:    "no todo",
+			filter:  inTodo(`<C:is-not-defined/>`),
+			matches: false,
 		},
 		{
 			name:    "component names are case-insensitive",
