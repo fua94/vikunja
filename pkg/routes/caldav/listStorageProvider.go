@@ -31,23 +31,13 @@ import (
 	"github.com/samedi/caldav-go/lib"
 )
 
-// DavBasePath is the base url path
-const DavBasePath = `/dav`
-
-// ProjectBasePath is the base path for all projects resources
-const ProjectBasePath = DavBasePath + `/projects`
-
-// PrincipalBasePath is the base path for all principal resources
-const PrincipalBasePath = DavBasePath + `/principals`
-
-// ProjectHomeSetPath is the CalDAV home-set path Apple clients use after discovery.
+// ProjectHomeSetPath is what caldav-go answers current-user-principal with.
 const ProjectHomeSetPath = ProjectBasePath + `/`
 
-// VikunjaCaldavProjectStorage serves caldav-go's PROPFIND and REPORT reads; every
+// VikunjaCaldavProjectStorage serves caldav-go's REPORT reads; every
 // access decision is the calendar's.
 type VikunjaCaldavProjectStorage struct {
-	user   *user2.User
-	target target
+	user *user2.User
 	// nil for the entry, the principal and the home set
 	calendar caldavpkg.Calendar
 	// the object a task URL names
@@ -58,7 +48,7 @@ type VikunjaCaldavProjectStorage struct {
 
 // newStorage is the only way the caldav-go storage gets built.
 func newStorage(u *user2.User, t target) *VikunjaCaldavProjectStorage {
-	storage := &VikunjaCaldavProjectStorage{user: u, target: t}
+	storage := &VikunjaCaldavProjectStorage{user: u}
 	switch t := t.(type) {
 	case collectionTarget:
 		storage.calendar = t.calendar
@@ -69,94 +59,9 @@ func newStorage(u *user2.User, t target) *VikunjaCaldavProjectStorage {
 	return storage
 }
 
-// GetResources returns either all projects, links to the principal, or only one project, depending on the request
-func (vcls *VikunjaCaldavProjectStorage) GetResources(rpath string, withChildren bool) ([]data.Resource, error) {
-	switch vcls.target.(type) {
-	case entryTarget:
-		r := data.NewResource(withTrailingSlash(rpath), &VikunjaProjectResourceAdapter{
-			isPrincipal:  true,
-			isCollection: true,
-		})
-		return []data.Resource{r}, nil
-	case principalTarget:
-		// The principal answers with the home set and nothing else.
-		r := data.NewResource(ProjectHomeSetPath, &VikunjaProjectResourceAdapter{
-			isPrincipal:  true,
-			isCollection: true,
-		})
-		return []data.Resource{r}, nil
-	}
-
-	if vcls.calendar != nil {
-		rr, err := vcls.calendarResource(true)
-		if err != nil {
-			return nil, err
-		}
-		project := vcls.calendar.Project()
-		r := data.NewResource(vcls.hrefFor(rpath), &rr)
-		r.Name = project.Title
-		r.Color = caldavpkg.AppleColor(project.HexColor)
-
-		if !withChildren {
-			return []data.Resource{r}, nil
-		}
-
-		resources := []data.Resource{r}
-		emitted := make(map[string]bool, len(vcls.tasks))
-		for _, task := range vcls.tasks {
-			// tasks.uid has no unique index, so two same-UID tasks would map to one href.
-			href := taskURL(project.ID, task)
-			if emitted[href] {
-				continue
-			}
-			emitted[href] = true
-			addTaskResource(project.ID, task, &VikunjaProjectResourceAdapter{task: task}, &resources)
-		}
-		return resources, nil
-	}
-
-	if !withChildren {
-		r := data.NewResource(withTrailingSlash(rpath), &VikunjaProjectResourceAdapter{
-			isPrincipal:  true,
-			isCollection: true,
-		})
-		return []data.Resource{r}, nil
-	}
-
-	calendars, err := caldavpkg.ListCalendars(vcls.user)
-	if err != nil {
-		return nil, err
-	}
-
-	var resources []data.Resource
-	for _, info := range calendars {
-		l := info.Calendar.Project()
-		rr := VikunjaProjectResourceAdapter{
-			project:      l,
-			etag:         info.ETag,
-			isCollection: true,
-		}
-		r := data.NewResource(ProjectBasePath+"/"+strconv.FormatInt(l.ID, 10), &rr)
-		r.Name = l.Title
-		r.Color = caldavpkg.AppleColor(l.HexColor)
-		resources = append(resources, r)
-	}
-
-	return resources, nil
-}
-
-func withTrailingSlash(path string) string {
-	if path == "" {
-		return ProjectHomeSetPath
-	}
-	if strings.HasSuffix(path, "/") {
-		return path
-	}
-	return path + "/"
-}
-
-func principalPathForUser(username string) string {
-	return withTrailingSlash(PrincipalBasePath + `/` + username)
+// GetResources only satisfies data.Storage: PROPFIND is answered in-house.
+func (vcls *VikunjaCaldavProjectStorage) GetResources(string, bool) ([]data.Resource, error) {
+	return nil, errs.ResourceNotFoundError
 }
 
 // GetResourcesByList resolves the hrefs of a calendar-multiget; hrefs outside
@@ -252,16 +157,6 @@ func (todoResource) ComponentName() string {
 	return lib.VTODO
 }
 
-// WebDAV requires every Depth: 1 child to live under the collection's own URI.
-func taskURL(collectionProjectID int64, task *models.Task) string {
-	return ProjectBasePath + "/" + strconv.FormatInt(collectionProjectID, 10) + `/` + encodeURIPathSegment(task.UID) + `.ics`
-}
-
-// url.PathEscape leaves & alone, and caldav-go writes hrefs into XML unescaped.
-func encodeURIPathSegment(segment string) string {
-	return strings.ReplaceAll(url.PathEscape(segment), "&", "%26")
-}
-
 // caldav-go builds rpath from the decoded request path, so echoing it back for a
 // task resource would undo the encoding taskURL applied.
 func (vcls *VikunjaCaldavProjectStorage) hrefFor(rpath string) string {
@@ -345,7 +240,6 @@ type VikunjaProjectResourceAdapter struct {
 	// the collection's
 	etag string
 
-	isPrincipal  bool
 	isCollection bool
 
 	// Rendered once per request: a multistatus response asks for it per requested property.
@@ -357,9 +251,9 @@ func (vlra *VikunjaProjectResourceAdapter) IsCollection() bool {
 	return vlra.isCollection
 }
 
-// IsCalendar is false for the home sets, which only contain the project calendars.
+// IsCalendar is true: the adapter only serves calendars and their objects.
 func (vlra *VikunjaProjectResourceAdapter) IsCalendar() bool {
-	return !vlra.isPrincipal
+	return true
 }
 
 // CalculateEtag returns the etag of a resource

@@ -46,10 +46,15 @@ func requireNotFound(t *testing.T, err error) {
 
 func TestResolveTarget(t *testing.T) {
 	t.Run("own principal", func(t *testing.T) {
-		for _, path := range []string{"/dav/principals/user15", "/dav/principals/user15/", "/.well-known/caldav", "/.well-known/caldav/"} {
+		for path, href := range map[string]string{
+			"/dav/principals/user15":  "/dav/principals/user15/",
+			"/dav/principals/user15/": "/dav/principals/user15/",
+			"/.well-known/caldav":     "/.well-known/caldav",
+			"/.well-known/caldav/":    "/.well-known/caldav/",
+		} {
 			got, err := resolveFor(t, resolvePrincipal, path, nil)
 			require.NoError(t, err, path)
-			assert.Equal(t, principalTarget{}, got, path)
+			assert.Equal(t, principalTarget{href: href}, got, path)
 		}
 	})
 
@@ -148,7 +153,6 @@ func TestNewStorage(t *testing.T) {
 		assert.Nil(t, storage.calendar)
 		assert.Empty(t, storage.uid)
 		assert.Equal(t, caldavFilterUser, storage.user)
-		assert.Equal(t, tc, storage.target)
 	}
 
 	collection := newStorage(caldavFilterUser, collectionTarget{calendar: calendar})
