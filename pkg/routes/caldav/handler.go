@@ -17,20 +17,15 @@
 package caldav
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"net/http"
 	"reflect"
-	"strings"
 
 	caldavpkg "code.vikunja.io/api/pkg/caldav"
 	"code.vikunja.io/api/pkg/log"
 	"code.vikunja.io/api/pkg/user"
 	"github.com/labstack/echo/v5"
-	"github.com/samedi/caldav-go"
-	"github.com/samedi/caldav-go/data"
-	"github.com/samedi/caldav-go/lib"
 )
 
 func getBasicAuthUserFromContext(c *echo.Context) (*user.User, error) {
@@ -39,18 +34,6 @@ func getBasicAuthUserFromContext(c *echo.Context) (*user.User, error) {
 		return &user.User{}, fmt.Errorf("user is not user element, is %s", reflect.TypeOf(c.Get("userBasicAuth")))
 	}
 	return u, nil
-}
-
-// Per request, never through caldav-go's setup globals: those let concurrent
-// requests of different users answer each other with the wrong storage.
-func caldavConfig(storage data.Storage, principalPath string) caldav.Config {
-	return caldav.Config{
-		Storage: storage,
-		// caldav-go renders current-user-principal as "/<name>/", so pass the path
-		// without surrounding slashes or the href ends up with a double slash.
-		User:                &data.CalUser{Name: strings.Trim(principalPath, "/")},
-		SupportedComponents: []string{lib.VCALENDAR, lib.VTODO},
-	}
 }
 
 func EntryHandler(c *echo.Context) error { return handle(c, resolveEntry) }
@@ -85,69 +68,27 @@ func handle(c *echo.Context, resolve targetResolver) error {
 		return servePropfind(c, u, t)
 	case "REPORT":
 		return serveReport(c, u, t)
-	}
-
-	switch t := t.(type) {
-	case entryTarget, principalTarget:
-		readAndLogBody(c)
-		return serveLibrary(c, newStorage(u, t), principalPathForUser(u.Username))
-	case homeSetTarget, collectionTarget:
-		return serveProjects(c, u, t)
-	case taskTarget:
-		return serveTask(c, u, t)
-	}
-	return writeError(c, fmt.Errorf("unhandled caldav target %T", t))
-}
-
-func serveLibrary(c *echo.Context, storage *VikunjaCaldavProjectStorage, principalPath string) error {
-	response := caldav.HandleRequestWithConfig(c.Request(), caldavConfig(storage, principalPath))
-	response.Write(c.Response())
-	return nil
-}
-
-func readAndLogBody(c *echo.Context) []byte {
-	body, _ := io.ReadAll(c.Request().Body)
-	c.Request().Body = io.NopCloser(bytes.NewBuffer(body))
-	logRequest(c.Request().Header, body)
-	return body
-}
-
-func serveProjects(c *echo.Context, u *user.User, t target) error {
-	storage := newStorage(u, t)
-	body := readAndLogBody(c)
-	collection, isCollection := t.(collectionTarget)
-
-	if !isCollection {
-		// Pinned: no PROPPATCH special case for the home set.
-		return serveLibrary(c, storage, ProjectHomeSetPath)
-	}
-
-	// caldav-go has no PROPPATCH dispatch case and falls back to a blanket 501;
-	// intercept it here, same as the sync-collection REPORT above.
-	if c.Request().Method == "PROPPATCH" {
-		project := *collection.calendar.Project()
-		log.Debugf("[CALDAV] PROPPATCH for project %d by user %s", project.ID, u.Username)
-		return handlePropPatch(c, string(body), &project, u, propPatchCollection)
-	}
-
-	return serveLibrary(c, storage, ProjectHomeSetPath)
-}
-
-func serveTask(c *echo.Context, u *user.User, t taskTarget) error {
-	// A task resource has no settable properties; it gets a 207 refusal
-	// rather than caldav-go's blanket 501.
-	if c.Request().Method == "PROPPATCH" {
-		body, err := io.ReadAll(c.Request().Body)
-		if err != nil {
-			return writeError(c, fmt.Errorf("%w: %w", errMalformedBody, err))
+	case "PROPPATCH":
+		switch t := t.(type) {
+		case collectionTarget:
+			return servePropPatch(c, u, t.calendar, propPatchCollection)
+		case taskTarget:
+			return servePropPatch(c, u, t.collection.calendar, propPatchTask)
 		}
-		c.Request().Body = io.NopCloser(bytes.NewBuffer(body))
-
-		project := *t.collection.calendar.Project()
-		return handlePropPatch(c, string(body), &project, u, propPatchTask)
 	}
 
-	return serveLibrary(c, newStorage(u, t), principalPathForUser(u.Username))
+	// Pinned: what caldav-go answered every method it had no handler for.
+	return c.NoContent(http.StatusNotImplemented)
+}
+
+func servePropPatch(c *echo.Context, u *user.User, calendar caldavpkg.Calendar, target propPatchTarget) error {
+	body, err := io.ReadAll(c.Request().Body)
+	if err != nil {
+		return writeError(c, fmt.Errorf("%w: %w", errMalformedBody, err))
+	}
+	logRequest(c.Request().Header, body)
+	project := *calendar.Project()
+	return handlePropPatch(c, string(body), &project, u, target)
 }
 
 // readBody decides access before it looks at the body, in a session it closes

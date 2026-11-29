@@ -54,14 +54,6 @@ func createSavedFilter(t *testing.T, u *user.User, filter string) int64 {
 	return pseudoID
 }
 
-func storageFor(t *testing.T, u *user.User, projectID int64) *VikunjaCaldavProjectStorage {
-	t.Helper()
-
-	calendar, err := loadCalendar(strconv.FormatInt(projectID, 10))
-	require.NoError(t, err)
-	return newStorage(u, collectionTarget{calendar: calendar})
-}
-
 func projectPath(projectID int64) string {
 	return ProjectBasePath + "/" + strconv.FormatInt(projectID, 10) + "/"
 }

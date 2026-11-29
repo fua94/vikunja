@@ -25,7 +25,6 @@ import (
 	"code.vikunja.io/api/pkg/models"
 
 	"github.com/labstack/echo/v5"
-	"github.com/samedi/caldav-go/errs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -89,12 +88,4 @@ func TestWriteError(t *testing.T) {
 		assert.Equal(t, "internal server error", he.Message)
 		assert.ErrorIs(t, err, cause)
 	})
-}
-
-func TestLibraryErrors(t *testing.T) {
-	unknown := errors.New("database is gone")
-
-	assert.Equal(t, errs.ResourceNotFoundError, toLibraryError(models.ErrTaskDoesNotExist{ID: 1}))
-	assert.Equal(t, errs.ForbiddenError, toLibraryError(models.ValidationHTTPError{}))
-	assert.Equal(t, unknown, toLibraryError(unknown))
 }

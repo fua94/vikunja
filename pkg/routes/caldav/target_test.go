@@ -138,28 +138,3 @@ func TestResolveTarget(t *testing.T) {
 		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.(taskTarget).collection.calendar.Project().ID)
 	})
 }
-
-func TestNewStorage(t *testing.T) {
-	db.LoadAndAssertFixtures(t)
-	calendar, err := loadCalendar("36")
-	require.NoError(t, err)
-
-	for _, tc := range []target{
-		entryTarget{},
-		principalTarget{},
-		homeSetTarget{},
-	} {
-		storage := newStorage(caldavFilterUser, tc)
-		assert.Nil(t, storage.calendar)
-		assert.Empty(t, storage.uid)
-		assert.Equal(t, caldavFilterUser, storage.user)
-	}
-
-	collection := newStorage(caldavFilterUser, collectionTarget{calendar: calendar})
-	assert.Same(t, calendar, collection.calendar)
-	assert.Empty(t, collection.uid)
-
-	task := newStorage(caldavFilterUser, taskTarget{collection: collectionTarget{calendar: calendar}, uid: "a/b"})
-	assert.Same(t, calendar, task.calendar)
-	assert.Equal(t, "a/b", task.uid)
-}

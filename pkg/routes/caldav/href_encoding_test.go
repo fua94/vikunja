@@ -123,14 +123,10 @@ func TestTaskUIDHrefRoundTrip(t *testing.T) {
 			t.Run("multiget resolves the href", func(t *testing.T) {
 				setup(t)
 
-				resources, err := storageFor(t, caldavFilterUser, caldavHrefProjectID).GetResourcesByList([]string{href})
-				require.NoError(t, err)
-				require.Len(t, resources, 1, "the server must resolve the href it emitted")
-				assert.Equal(t, href, resources[0].Path)
-
-				content, found := resources[0].GetContentData()
-				require.True(t, found)
-				assert.Contains(t, content, "UID:"+tc.uid)
+				responses := multigetResponses(t, href)
+				require.Len(t, responses, 1)
+				assert.Equal(t, href, responses[0].Href)
+				assert.Contains(t, responses[0].CalendarData, "UID:"+tc.uid, "the server must resolve the href it emitted")
 			})
 
 			for _, unescapePathParamValues := range []bool{false, true} {
@@ -166,13 +162,30 @@ func TestTaskUIDHrefRoundTrip(t *testing.T) {
 	}
 }
 
-func TestGetResourcesByList_MalformedEscape(t *testing.T) {
+type multigetResponse struct {
+	Href         string `xml:"href"`
+	Status       string `xml:"status"`
+	CalendarData string `xml:"propstat>prop>calendar-data"`
+}
+
+func multigetResponses(t *testing.T, href string) []multigetResponse {
+	t.Helper()
+	rec, err := callCaldavHandler(t, ProjectHandler, caldavFilterUser, "REPORT", projectPath(caldavHrefProjectID),
+		multiget([]string{`<C:calendar-data/>`}, href), projectParams(caldavHrefProjectID))
+	requireHTTPStatus(t, http.StatusMultiStatus, rec, err)
+	var ms struct {
+		Responses []multigetResponse `xml:"response"`
+	}
+	require.NoError(t, xml.Unmarshal(rec.Body.Bytes(), &ms))
+	return ms.Responses
+}
+
+func TestMultigetMalformedEscape(t *testing.T) {
 	db.LoadAndAssertFixtures(t)
 
 	insertTaskWithUID(t, "uid-caldav-%zz", 98)
 
-	resources, err := storageFor(t, caldavFilterUser, caldavHrefProjectID).
-		GetResourcesByList([]string{"/dav/projects/36/uid-caldav-%zz.ics"})
-	require.NoError(t, err)
-	assert.Empty(t, resources, "an href that is not valid percent-encoding is not an href we emitted")
+	responses := multigetResponses(t, "/dav/projects/36/uid-caldav-%zz.ics")
+	require.Len(t, responses, 1)
+	assert.Equal(t, "HTTP/1.1 404 Not Found", responses[0].Status, "an href that is not valid percent-encoding is not an href we emitted")
 }
