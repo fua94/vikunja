@@ -739,3 +739,150 @@ func TestConditionalGET(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 	})
 }
+
+func storedTask(t *testing.T, uid string) *models.Task {
+	t.Helper()
+	s := db.NewSession()
+	defer s.Close()
+	tasks, err := models.GetTasksByUIDs(s, []string{uid}, &testuser15)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	return tasks[0]
+}
+
+// A PUT replaces the representation: what the VTODO renders and the body omits is
+// cleared, what it never renders is kept.
+func TestPUTReplacesTheRepresentation(t *testing.T) {
+	e := setupTestEnv(t)
+
+	s := db.NewSession()
+	_, err := s.ID(int64(40)).
+		Cols("done", "priority", "hex_color", "start_date", "end_date", "percent_done", "repeat_after").
+		Update(&models.Task{
+			Done:        true,
+			Priority:    3,
+			HexColor:    "ff0000",
+			StartDate:   time.Date(2023, 2, 1, 9, 0, 0, 0, time.UTC),
+			EndDate:     time.Date(2023, 2, 2, 9, 0, 0, 0, time.UTC),
+			PercentDone: 0.5,
+			RepeatAfter: 86400,
+		})
+	require.NoError(t, err)
+	label := &models.Label{
+		Title:       "replaced-label",
+		CreatedByID: testuser15.ID,
+	}
+	_, err = s.Insert(label)
+	require.NoError(t, err)
+	for _, row := range []any{
+		&models.LabelTask{
+			TaskID:  40,
+			LabelID: label.ID,
+		},
+		&models.TaskRelation{
+			TaskID:       40,
+			OtherTaskID:  41,
+			RelationKind: models.RelationKindParenttask,
+			CreatedByID:  testuser15.ID,
+		},
+		&models.TaskRelation{
+			TaskID:       41,
+			OtherTaskID:  40,
+			RelationKind: models.RelationKindSubtask,
+			CreatedByID:  testuser15.ID,
+		},
+		&models.TaskRelation{
+			TaskID:       40,
+			OtherTaskID:  42,
+			RelationKind: models.RelationKindSubtask,
+			CreatedByID:  testuser15.ID,
+		},
+		&models.TaskRelation{
+			TaskID:       42,
+			OtherTaskID:  40,
+			RelationKind: models.RelationKindParenttask,
+			CreatedByID:  testuser15.ID,
+		},
+		&models.TaskAssginee{
+			TaskID: 40,
+			UserID: testuser15.ID,
+		},
+		&models.Favorite{
+			EntityID: 40,
+			UserID:   testuser15.ID,
+			Kind:     models.FavoriteKindTask,
+		},
+	} {
+		_, err = s.Insert(row)
+		require.NoError(t, err)
+	}
+	require.NoError(t, s.Commit())
+	s.Close()
+
+	before := storedTask(t, "uid-caldav-test")
+	require.NotEmpty(t, before.Description)
+	require.False(t, before.DueDate.IsZero())
+	require.Len(t, before.Reminders, 1)
+
+	rec := caldavPUT(t, e, taskHref, NewVTodo("uid-caldav-test", "Only a title").Build())
+	require.Equal(t, http.StatusNoContent, rec.Code, "Body:\n%s", rec.Body.String())
+
+	after := storedTask(t, "uid-caldav-test")
+	assert.Equal(t, "Only a title", after.Title)
+	assert.Empty(t, after.Description)
+	assert.False(t, after.Done)
+	assert.Zero(t, after.Priority)
+	assert.Empty(t, after.HexColor)
+	assert.True(t, after.DueDate.IsZero(), "due date %s", after.DueDate)
+	assert.True(t, after.StartDate.IsZero(), "start date %s", after.StartDate)
+	assert.True(t, after.EndDate.IsZero(), "end date %s", after.EndDate)
+	assert.Empty(t, after.Reminders)
+	assert.Empty(t, after.Labels)
+	assert.Empty(t, after.RelatedTasks[models.RelationKindParenttask])
+
+	// CHILD lines mirror the children's PARENT lines, which clients often send alone.
+	require.Len(t, after.RelatedTasks[models.RelationKindSubtask], 1)
+	assert.Equal(t, int64(42), after.RelatedTasks[models.RelationKindSubtask][0].ID)
+	// Never rendered, so never the body's to clear.
+	assert.InDelta(t, 0.5, after.PercentDone, 0.0001)
+	assert.Equal(t, int64(86400), after.RepeatAfter)
+	require.Len(t, after.Assignees, 1)
+	assert.Equal(t, testuser15.ID, after.Assignees[0].ID)
+	assert.True(t, after.IsFavorite)
+}
+
+func TestPUTReplacesLabels(t *testing.T) {
+	e := setupTestEnv(t)
+	const path = "/dav/projects/36/put-labels.ics"
+
+	require.Equal(t, http.StatusCreated, caldavPUT(t, e, path, NewVTodo("put-labels", "Labels").Categories("tag1", "tag2").Build()).Code)
+	require.Len(t, storedTask(t, "put-labels").Labels, 2)
+
+	require.Equal(t, http.StatusNoContent, caldavPUT(t, e, path, NewVTodo("put-labels", "Labels").Categories("tag3").Build()).Code)
+	labels := storedTask(t, "put-labels").Labels
+	require.Len(t, labels, 1)
+	assert.Equal(t, "tag3", labels[0].Title)
+}
+
+// CalDAV clients edit descriptions as markdown; Vikunja stores HTML.
+func TestPUTDescription(t *testing.T) {
+	e := setupTestEnv(t)
+	description := func() string {
+		t.Helper()
+		return storedTask(t, "uid-caldav-test").Description
+	}
+
+	s := db.NewSession()
+	_, err := s.ID(int64(40)).Cols("description").Update(&models.Task{Description: "<p>Hello <b>world</b></p>"})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+	s.Close()
+
+	// Unchanged markdown keeps the stored HTML verbatim instead of re-rendering it.
+	require.Equal(t, http.StatusNoContent, caldavPUT(t, e, taskHref, NewVTodo("uid-caldav-test", "Title").Description("Hello **world**").Build()).Code)
+	assert.Equal(t, "<p>Hello <b>world</b></p>", description())
+
+	require.Equal(t, http.StatusNoContent, caldavPUT(t, e, taskHref, NewVTodo("uid-caldav-test", "Title").Description("Hello **mars**").Build()).Code)
+	assert.Equal(t, "<p>Hello <strong>mars</strong></p>", description())
+	assert.Contains(t, caldavGET(t, e, taskHref).Body.String(), "\nDESCRIPTION:Hello **mars**\n")
+}
