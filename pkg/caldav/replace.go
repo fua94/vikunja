@@ -27,16 +27,25 @@ import (
 // replaceOwnedFields gives stored the parsed value of every field the VTODO
 // renderer writes and the parser reads back, absent ones included: a PUT
 // replaces the representation. Everything else stays as stored. RRULE is
-// rendered but never parsed, so recurrence stays server-owned.
-func replaceOwnedFields(stored, parsed *models.Task) {
+// rendered but never parsed, so recurrence stays server-owned. A property the
+// parser could not read keeps its stored value rather than being cleared.
+func replaceOwnedFields(stored *models.Task, parsed *ParsedTodo) {
 	stored.Title = parsed.Title
 	stored.Description = parsed.Description
 	stored.Done = parsed.Done
 	stored.Priority = parsed.Priority
-	stored.DueDate = parsed.DueDate
-	stored.StartDate = parsed.StartDate
-	stored.EndDate = parsed.EndDate
-	stored.HexColor = parsed.HexColor
+	if !parsed.unreadable.due {
+		stored.DueDate = parsed.DueDate
+	}
+	if !parsed.unreadable.start {
+		stored.StartDate = parsed.StartDate
+	}
+	if !parsed.unreadable.end {
+		stored.EndDate = parsed.EndDate
+	}
+	if !parsed.unreadable.color {
+		stored.HexColor = parsed.HexColor
+	}
 	stored.Reminders = parsed.Reminders
 }
 

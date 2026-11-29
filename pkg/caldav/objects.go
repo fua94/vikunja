@@ -137,7 +137,7 @@ type PutResult struct {
 }
 
 // PutObject stores parsed as the object uid, the name in the request URL.
-func PutObject(ctx context.Context, cal Calendar, a web.Auth, uid string, parsed *models.Task, cond Preconditions) (PutResult, error) {
+func PutObject(ctx context.Context, cal Calendar, a web.Auth, uid string, parsed *ParsedTodo, cond Preconditions) (PutResult, error) {
 	if parsed.UID == "" {
 		return PutResult{}, ErrMissingUID
 	}
@@ -149,11 +149,11 @@ func PutObject(ctx context.Context, cal Calendar, a web.Auth, uid string, parsed
 
 // PutCollectionObject stores parsed under its own UID, minting one if it has
 // none: a PUT on the collection URL.
-func PutCollectionObject(ctx context.Context, cal Calendar, a web.Auth, parsed *models.Task, cond Preconditions) (PutResult, error) {
+func PutCollectionObject(ctx context.Context, cal Calendar, a web.Auth, parsed *ParsedTodo, cond Preconditions) (PutResult, error) {
 	return put(ctx, cal, a, parsed, cond)
 }
 
-func put(ctx context.Context, cal Calendar, a web.Auth, parsed *models.Task, cond Preconditions) (PutResult, error) {
+func put(ctx context.Context, cal Calendar, a web.Auth, parsed *ParsedTodo, cond Preconditions) (PutResult, error) {
 	exists := false
 	if parsed.UID != "" {
 		_, err := GetObject(cal, a, parsed.UID)
@@ -204,13 +204,13 @@ type objectCreate struct {
 	relations map[models.RelationKind][]string
 }
 
-func newObjectCreate(cal Calendar, parsed *models.Task, cond Preconditions) *objectCreate {
+func newObjectCreate(cal Calendar, parsed *ParsedTodo, cond Preconditions) *objectCreate {
 	created := &objectCreate{
-		Task:      parsed,
+		Task:      parsed.Task,
 		cal:       cal,
 		cond:      cond,
 		labels:    parsed.Labels,
-		relations: ownedRelations(parsed),
+		relations: ownedRelations(parsed.Task),
 	}
 	// Synced after Create, against a task without any.
 	created.Labels = nil
@@ -261,7 +261,7 @@ func (o *objectCreate) Create(s *xorm.Session, a web.Auth) (err error) {
 type objectUpdate struct {
 	*models.Task
 	cal    Calendar
-	parsed *models.Task
+	parsed *ParsedTodo
 	cond   Preconditions
 }
 
@@ -292,7 +292,7 @@ func (o *objectUpdate) Update(s *xorm.Session, a web.Auth) (err error) {
 	if err := setLabels(s, a, o.Task, o.parsed.Labels); err != nil {
 		return err
 	}
-	return o.SetRelatedTasksByUID(s, a, ownedRelations(o.parsed))
+	return o.SetRelatedTasksByUID(s, a, ownedRelations(o.parsed.Task))
 }
 
 type objectDelete struct {

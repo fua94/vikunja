@@ -948,3 +948,20 @@ func TestPUTDescription(t *testing.T) {
 	assert.Equal(t, "<p>Hello <strong>mars</strong></p>", description())
 	assert.Contains(t, caldavGET(t, e, taskHref).Body.String(), "\nDESCRIPTION:Hello **mars**\n")
 }
+
+// Only an absent property clears; one whose value the server cannot read keeps the stored value.
+func TestPUTKeepsAnUnreadableDueDate(t *testing.T) {
+	e := setupTestEnv(t)
+	due := storedTask(t, "uid-caldav-test").DueDate
+	require.False(t, due.IsZero())
+
+	rec := caldavPUT(t, e, taskHref, NewVTodo("uid-caldav-test", "Garbage due").ExtraProp("DUE:garbage").Build())
+	require.Equal(t, http.StatusNoContent, rec.Code, "Body:\n%s", rec.Body.String())
+	after := storedTask(t, "uid-caldav-test")
+	assert.Equal(t, "Garbage due", after.Title)
+	assert.True(t, after.DueDate.Equal(due), "due date %s, was %s", after.DueDate, due)
+
+	rec = caldavPUT(t, e, taskHref, NewVTodo("uid-caldav-test", "No due").Build())
+	require.Equal(t, http.StatusNoContent, rec.Code, "Body:\n%s", rec.Body.String())
+	assert.True(t, storedTask(t, "uid-caldav-test").DueDate.IsZero())
+}

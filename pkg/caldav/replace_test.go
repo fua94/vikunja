@@ -24,6 +24,7 @@ import (
 	"code.vikunja.io/api/pkg/user"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestReplaceOwnedFields(t *testing.T) {
@@ -52,10 +53,10 @@ func TestReplaceOwnedFields(t *testing.T) {
 		IsFavorite: true,
 	}
 
-	replaceOwnedFields(stored, &models.Task{
+	replaceOwnedFields(stored, &ParsedTodo{Task: &models.Task{
 		UID:   "uid",
 		Title: "Parsed",
-	})
+	}})
 
 	assert.Equal(t, &models.Task{
 		ID:          40,
@@ -70,6 +71,86 @@ func TestReplaceOwnedFields(t *testing.T) {
 		},
 		IsFavorite: true,
 	}, stored)
+}
+
+func TestReplaceOwnedFieldsKeepsUnreadableProperties(t *testing.T) {
+	date := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)
+	stored := &models.Task{
+		DueDate:   date,
+		StartDate: date,
+		EndDate:   date,
+		HexColor:  "ff0000",
+	}
+
+	replaceOwnedFields(stored, &ParsedTodo{
+		Task: &models.Task{Title: "Parsed"},
+		unreadable: unreadableProperties{
+			due:   true,
+			start: true,
+			end:   true,
+			color: true,
+		},
+	})
+
+	assert.Equal(t, &models.Task{
+		Title:     "Parsed",
+		DueDate:   date,
+		StartDate: date,
+		EndDate:   date,
+		HexColor:  "ff0000",
+	}, stored)
+}
+
+func TestParseTaskFromVTODOUnreadableProperties(t *testing.T) {
+	parse := func(t *testing.T, lines string) unreadableProperties {
+		t.Helper()
+		todo, err := ParseTaskFromVTODO("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VTODO\r\nUID:uid\r\nSUMMARY:Title\r\n" + lines + "END:VTODO\r\nEND:VCALENDAR\r\n")
+		require.NoError(t, err)
+		return todo.unreadable
+	}
+
+	tests := []struct {
+		name  string
+		lines string
+		want  unreadableProperties
+	}{
+		{
+			name: "absent",
+		},
+		{
+			name:  "readable",
+			lines: "DUE:20240506T070809Z\r\nDTSTART:20240501T070809Z\r\nDTEND:20240502T070809Z\r\nCOLOR:#ff0000\r\n",
+		},
+		{
+			name:  "empty",
+			lines: "DUE:\r\nDTSTART:\r\nDTEND:\r\nCOLOR:\r\n",
+		},
+		{
+			name:  "garbage",
+			lines: "DUE:garbage\r\nDTSTART:garbage\r\nDTEND:garbage\r\nCOLOR:notacolor\r\n",
+			want: unreadableProperties{
+				due:   true,
+				start: true,
+				end:   true,
+				color: true,
+			},
+		},
+		{
+			name:  "zero DURATION",
+			lines: "DTSTART:20240501T070809Z\r\nDURATION:PT0S\r\n",
+			want:  unreadableProperties{end: true},
+		},
+		{
+			name:  "DURATION",
+			lines: "DTSTART:20240501T070809Z\r\nDURATION:PT1H\r\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, parse(t, tc.lines))
+		})
+	}
 }
 
 func TestOwnedRelations(t *testing.T) {

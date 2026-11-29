@@ -268,10 +268,25 @@ func getHexColorFromCaldavColor(caldavColor string) string {
 	return hexColor
 }
 
-// ParseTaskFromVTODO parses the first VTODO of a VCALENDAR into a Task.
-//
+// ParsedTodo is the first VTODO of a VCALENDAR as a Task.
+type ParsedTodo struct {
+	*models.Task
+	// Owned properties the VTODO has but with a value the parser cannot read:
+	// a PUT must keep those, not clear them.
+	unreadable unreadableProperties
+}
+
+type unreadableProperties struct {
+	due, start, end, color bool
+}
+
+// A present property whose non-empty value parsed to nothing.
+func unreadableDate(prop ics.IANAProperty, present bool, parsed time.Time) bool {
+	return present && prop.Value != "" && parsed.IsZero()
+}
+
 //nolint:gocyclo
-func ParseTaskFromVTODO(content string) (vTask *models.Task, err error) {
+func ParseTaskFromVTODO(content string) (todo *ParsedTodo, err error) {
 	if err = CheckVCalendarLimits(content); err != nil {
 		return nil, err
 	}
@@ -389,7 +404,8 @@ func ParseTaskFromVTODO(content string) (vTask *models.Task, err error) {
 	dtStartProp, hasDTStart := task["DTSTART"]
 	startDate := caldavTimeToTimestamp(dtStartProp)
 
-	dueDate := caldavTimeToTimestamp(task["DUE"])
+	dueProp, hasDue := task["DUE"]
+	dueDate := caldavTimeToTimestamp(dueProp)
 
 	// time.ParseDuration can't read RFC 5545 durations like PT120H0M0S, hence ParseISO8601Duration.
 	dtEndProp, hasDTEnd := task["DTEND"]
@@ -406,7 +422,7 @@ func ParseTaskFromVTODO(content string) (vTask *models.Task, err error) {
 
 	hexColor := getHexColorFromCaldavColor(color)
 
-	vTask = &models.Task{
+	vTask := &models.Task{
 		UID:         uidValue,
 		Title:       titleValue,
 		Description: description,
@@ -465,7 +481,15 @@ func ParseTaskFromVTODO(content string) (vTask *models.Task, err error) {
 		}
 	}
 
-	return vTask, nil
+	return &ParsedTodo{
+		Task: vTask,
+		unreadable: unreadableProperties{
+			due:   unreadableDate(dueProp, hasDue, dueDate),
+			start: unreadableDate(dtStartProp, hasDTStart, startDate),
+			end:   unreadableDate(dtEndProp, hasDTEnd, endDate) || (!hasDTEnd && hasDuration && endDate.IsZero()),
+			color: color != "" && hexColor == "",
+		},
+	}, nil
 }
 
 func parseVAlarm(vAlarm *ics.VAlarm, vTask *models.Task) *models.Task {

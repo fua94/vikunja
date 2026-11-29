@@ -859,8 +859,12 @@ END:VCALENDAR`,
 				t.Errorf("ParseTaskFromVTODO() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			if diff, equal := messagediff.PrettyDiff(got, tt.wantVTask); !equal {
-				t.Errorf("ParseTaskFromVTODO()\n gotVTask = %v\n want %v\n diff = %s", got, tt.wantVTask, diff)
+			var gotTask *models.Task
+			if got != nil {
+				gotTask = got.Task
+			}
+			if diff, equal := messagediff.PrettyDiff(gotTask, tt.wantVTask); !equal {
+				t.Errorf("ParseTaskFromVTODO()\n gotVTask = %v\n want %v\n diff = %s", gotTask, tt.wantVTask, diff)
 			}
 		})
 	}
