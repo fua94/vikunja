@@ -24,7 +24,6 @@ import (
 	"time"
 
 	caldavpkg "code.vikunja.io/api/pkg/caldav"
-	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/models"
 	user2 "code.vikunja.io/api/pkg/user"
 	"github.com/samedi/caldav-go/data"
@@ -124,22 +123,17 @@ func (vcls *VikunjaCaldavProjectStorage) GetResources(rpath string, withChildren
 		return []data.Resource{r}, nil
 	}
 
-	s := db.NewSession()
-	defer s.Close()
-
-	theprojects, _, _, err := (&models.Project{}).ReadAll(s, vcls.user, "", -1, 50)
+	calendars, err := caldavpkg.ListCalendars(vcls.user)
 	if err != nil {
-		_ = s.Rollback()
-		return nil, err
-	}
-	if err := s.Commit(); err != nil {
 		return nil, err
 	}
 
 	var resources []data.Resource
-	for _, l := range theprojects.([]*models.Project) {
+	for _, info := range calendars {
+		l := info.Calendar.Project()
 		rr := VikunjaProjectResourceAdapter{
 			project:      l,
+			etag:         info.ETag,
 			isCollection: true,
 		}
 		r := data.NewResource(ProjectBasePath+"/"+strconv.FormatInt(l.ID, 10), &rr)
@@ -324,6 +318,10 @@ func (vcls *VikunjaCaldavProjectStorage) DeleteResource(string) error {
 }
 
 func (vcls *VikunjaCaldavProjectStorage) calendarResource(isCollection bool) (VikunjaProjectResourceAdapter, error) {
+	info, err := caldavpkg.GetCalendar(vcls.calendar, vcls.user)
+	if err != nil {
+		return VikunjaProjectResourceAdapter{}, toLibraryError(err)
+	}
 	tasks, err := caldavpkg.ListObjects(vcls.calendar, vcls.user)
 	if err != nil {
 		return VikunjaProjectResourceAdapter{}, toLibraryError(err)
@@ -334,6 +332,7 @@ func (vcls *VikunjaCaldavProjectStorage) calendarResource(isCollection bool) (Vi
 	return VikunjaProjectResourceAdapter{
 		project:      vcls.calendar.Project(),
 		projectTasks: vcls.tasks,
+		etag:         info.ETag,
 		isCollection: isCollection,
 	}, nil
 }
@@ -343,6 +342,8 @@ type VikunjaProjectResourceAdapter struct {
 	project      *models.Project
 	projectTasks []*models.Task
 	task         *models.Task
+	// the collection's
+	etag string
 
 	isPrincipal  bool
 	isCollection bool
@@ -366,10 +367,7 @@ func (vlra *VikunjaProjectResourceAdapter) CalculateEtag() string {
 	if vlra.task != nil {
 		return caldavpkg.TaskETag(vlra.task)
 	}
-	if vlra.project == nil {
-		return ""
-	}
-	return caldavpkg.CalendarETag(vlra.project, vlra.projectTasks)
+	return vlra.etag
 }
 
 // GetContent returns the content string of a resource (a task in our case)

@@ -34,7 +34,7 @@ func TestSyncTokenPurgeGeneration(t *testing.T) {
 		ID:           36,
 		Updated:      updated,
 		LastPurgedAt: purged,
-	}, nil)
+	}, time.Time{})
 	projectID, timestamp, generation, ok := parseSyncToken(token)
 	require.True(t, ok)
 	assert.Equal(t, int64(36), projectID)

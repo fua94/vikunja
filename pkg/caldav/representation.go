@@ -18,6 +18,7 @@ package caldav
 
 import (
 	"strconv"
+	"time"
 
 	"code.vikunja.io/api/pkg/models"
 )
@@ -27,12 +28,10 @@ func TaskETag(t *models.Task) string {
 }
 
 // The ctag and sync-token derive from this, so a purge must move it too.
-func CalendarETag(p *models.Project, tasks []*models.Task) string {
+func CalendarETag(p *models.Project, tasksUpdated time.Time) string {
 	latest := p.Updated
-	for _, t := range tasks {
-		if t.Updated.After(latest) {
-			latest = t.Updated
-		}
+	if tasksUpdated.After(latest) {
+		latest = tasksUpdated
 	}
 
 	etag := strconv.FormatInt(p.ID, 10) + "-" + strconv.FormatInt(latest.Unix(), 10)

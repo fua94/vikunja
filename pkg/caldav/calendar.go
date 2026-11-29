@@ -18,8 +18,10 @@ package caldav
 
 import (
 	"fmt"
+	"time"
 
 	"code.vikunja.io/api/pkg/models"
+	"code.vikunja.io/api/pkg/user"
 	"code.vikunja.io/api/pkg/web"
 
 	"xorm.io/xorm"
@@ -39,13 +41,18 @@ type Calendar interface {
 	// calendar it does not belong to must not be found (GHSA-48ch-p4gq-x46x).
 	TasksByUIDs(s *xorm.Session, a web.Auth, uids []string) ([]*models.Task, error)
 	Tasks(s *xorm.Session, a web.Auth) ([]*models.Task, error)
+	// TasksUpdated is when the most recently updated of its tasks was updated,
+	// zero without tasks, without loading them.
+	TasksUpdated(s *xorm.Session, a web.Auth) (time.Time, error)
+	// Owner is nil when the owning user no longer exists.
+	Owner(s *xorm.Session, a web.Auth) (*user.User, error)
 }
 
 // LoadCalendar does not check permissions; callers must ask CanRead.
 func LoadCalendar(s *xorm.Session, id int64) (Calendar, error) {
 	if id == models.FavoritesPseudoProjectID {
 		favorites := models.FavoritesPseudoProject
-		return &favoritesCalendar{project: &favorites}, nil
+		return calendarOf(&favorites), nil
 	}
 
 	if filterID := models.GetSavedFilterIDFromProjectID(id); filterID > 0 {
@@ -53,17 +60,28 @@ func LoadCalendar(s *xorm.Session, id int64) (Calendar, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &savedFilterCalendar{
-			filter:  filter,
-			project: filter.ToProject(),
-		}, nil
+		return calendarOf(filter.ToProject()), nil
 	}
 
 	project, err := models.GetProjectSimpleByID(s, id)
 	if err != nil {
 		return nil, err
 	}
-	return &projectCalendar{project: project}, nil
+	return calendarOf(project), nil
+}
+
+// calendarOf wraps a project as models lists it, saved filters and favorites included.
+func calendarOf(p *models.Project) Calendar {
+	if p.ID == models.FavoritesPseudoProjectID {
+		return &favoritesCalendar{project: p}
+	}
+	if filterID := models.GetSavedFilterIDFromProjectID(p.ID); filterID > 0 {
+		return &savedFilterCalendar{
+			filterID: filterID,
+			project:  p,
+		}
+	}
+	return &projectCalendar{project: p}
 }
 
 // The models report archival as an error next to false; to CalDAV it is a plain refusal.
@@ -111,16 +129,31 @@ func (c *projectCalendar) Tasks(s *xorm.Session, a web.Auth) ([]*models.Task, er
 	return collectionTasks(s, a, c.project.ID)
 }
 
+func (c *projectCalendar) TasksUpdated(s *xorm.Session, a web.Auth) (time.Time, error) {
+	return (&models.TaskCollection{ProjectID: c.project.ID}).TasksLastUpdated(s, a)
+}
+
+func (c *projectCalendar) Owner(s *xorm.Session, _ web.Auth) (*user.User, error) {
+	if c.project.Owner != nil {
+		return c.project.Owner, nil
+	}
+	owner, err := user.GetUserByID(s, c.project.OwnerID)
+	if user.IsErrUserDoesNotExist(err) {
+		return nil, nil
+	}
+	return owner, err
+}
+
 // Its tasks live in other projects, which decide every write to them.
 type savedFilterCalendar struct {
-	filter  *models.SavedFilter
-	project *models.Project
+	filterID int64
+	project  *models.Project
 }
 
 func (c *savedFilterCalendar) Project() *models.Project { return c.project }
 
 func (c *savedFilterCalendar) CanRead(s *xorm.Session, a web.Auth) (bool, error) {
-	can, _, err := (&models.SavedFilter{ID: c.filter.ID}).CanRead(s, a)
+	can, _, err := (&models.SavedFilter{ID: c.filterID}).CanRead(s, a)
 	return can, err
 }
 
@@ -138,6 +171,15 @@ func (c *savedFilterCalendar) TasksByUIDs(s *xorm.Session, a web.Auth, uids []st
 
 func (c *savedFilterCalendar) Tasks(s *xorm.Session, a web.Auth) ([]*models.Task, error) {
 	return collectionTasks(s, a, c.project.ID)
+}
+
+func (c *savedFilterCalendar) TasksUpdated(s *xorm.Session, a web.Auth) (time.Time, error) {
+	return (&models.TaskCollection{ProjectID: c.project.ID}).TasksLastUpdated(s, a)
+}
+
+// Only its owner can read it.
+func (c *savedFilterCalendar) Owner(_ *xorm.Session, a web.Auth) (*user.User, error) {
+	return user.GetFromAuth(a)
 }
 
 // Like a saved filter, its tasks live in other projects.
@@ -166,6 +208,15 @@ func (c *favoritesCalendar) TasksByUIDs(s *xorm.Session, a web.Auth, uids []stri
 
 func (c *favoritesCalendar) Tasks(s *xorm.Session, a web.Auth) ([]*models.Task, error) {
 	return collectionTasks(s, a, models.FavoritesPseudoProjectID)
+}
+
+func (c *favoritesCalendar) TasksUpdated(s *xorm.Session, a web.Auth) (time.Time, error) {
+	return (&models.TaskCollection{ProjectID: models.FavoritesPseudoProjectID}).TasksLastUpdated(s, a)
+}
+
+// Everyone has their own favorites.
+func (c *favoritesCalendar) Owner(_ *xorm.Session, a web.Auth) (*user.User, error) {
+	return user.GetFromAuth(a)
 }
 
 func collectionTasks(s *xorm.Session, a web.Auth, projectID int64) ([]*models.Task, error) {

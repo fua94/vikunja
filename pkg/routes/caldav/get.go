@@ -49,18 +49,25 @@ func serveGet(c *echo.Context, u *user.User, t target) error {
 }
 
 func getCollection(c *echo.Context, u *user.User, calendar caldavpkg.Calendar) error {
+	info, err := caldavpkg.GetCalendar(calendar, u)
+	if err != nil {
+		return writeError(c, err)
+	}
+	project := calendar.Project()
+	if answered, err := writeValidators(c, contentTypeCollection, info.ETag, project.Updated); answered {
+		return err
+	}
+
 	tasks, err := caldavpkg.ListObjects(calendar, u)
 	if err != nil {
 		return writeError(c, err)
 	}
-
-	project := calendar.Project()
 	// Pinned: a collection without tasks answers an empty body, not an empty calendar.
 	var body string
 	if len(tasks) > 0 {
 		body = caldavpkg.RenderCalendar(project, tasks)
 	}
-	return writeCalendar(c, contentTypeCollection, caldavpkg.CalendarETag(project, tasks), project.Updated, body)
+	return c.Blob(http.StatusOK, contentTypeCollection, []byte(body))
 }
 
 func getTask(c *echo.Context, u *user.User, t taskTarget) error {
@@ -72,17 +79,25 @@ func getTask(c *echo.Context, u *user.User, t taskTarget) error {
 }
 
 func writeCalendar(c *echo.Context, contentType, etag string, modified time.Time, body string) error {
+	if answered, err := writeValidators(c, contentType, etag, modified); answered {
+		return err
+	}
+	return c.Blob(http.StatusOK, contentType, []byte(body))
+}
+
+// writeValidators answers a conditional GET and a HEAD without the body.
+func writeValidators(c *echo.Context, contentType, etag string, modified time.Time) (answered bool, err error) {
 	h := c.Response().Header()
 	h.Set("ETag", etag)
 	if etag != "" && notModified(c.Request().Header, etag) {
-		return c.NoContent(http.StatusNotModified)
+		return true, c.NoContent(http.StatusNotModified)
 	}
 	h.Set("Last-Modified", lastModified(modified))
 	if c.Request().Method == http.MethodHead {
 		h.Set("Content-Type", contentType)
-		return c.NoContent(http.StatusOK)
+		return true, c.NoContent(http.StatusOK)
 	}
-	return c.Blob(http.StatusOK, contentType, []byte(body))
+	return false, nil
 }
 
 // RFC 9110 §13.1.2: weak comparison over the whole list.

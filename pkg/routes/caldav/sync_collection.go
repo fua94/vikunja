@@ -137,13 +137,17 @@ func handleSyncCollectionReport(c *echo.Context, body string, u *user.User, cale
 		return writeForbiddenValidSyncToken(c)
 	}
 
+	// Before the tasks: a change in between then shows up again in the next delta instead of never.
+	info, err := caldavpkg.GetCalendar(calendar, u)
+	if err != nil {
+		return writeError(c, err)
+	}
 	tasks, err := caldavpkg.ListObjects(calendar, u)
 	if err != nil {
 		return writeError(c, err)
 	}
 
-	newEtag := caldavpkg.CalendarETag(project, tasks)
-	newEtagClean := strings.Trim(newEtag, `"`)
+	newEtagClean := strings.Trim(info.ETag, `"`)
 	newToken := syncTokenPrefix + `"` + newEtagClean + `"`
 
 	// A pseudo project gets a token here that the branch above will always
