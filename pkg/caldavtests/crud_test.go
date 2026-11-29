@@ -18,10 +18,14 @@ package caldavtests
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCRUDCreate(t *testing.T) {
@@ -41,20 +45,6 @@ func TestCRUDCreate(t *testing.T) {
 
 		assert.Equal(t, http.StatusCreated, rec.Code,
 			"PUT of new resource should return 201. Body:\n%s", rec.Body.String())
-	})
-
-	t.Run("PUT new task sets ETag in response", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		vtodo := NewVTodo("test-etag-uid", "Test ETag Task").Build()
-
-		rec := caldavPUT(t, e, "/dav/projects/36/test-etag-uid.ics", vtodo)
-
-		assert.Equal(t, http.StatusCreated, rec.Code)
-
-		etag := rec.Header().Get("ETag")
-		assert.NotEmpty(t, etag,
-			"PUT response should include ETag header for the newly created resource")
 	})
 
 	t.Run("Created task is retrievable via GET", func(t *testing.T) {
@@ -147,28 +137,6 @@ func TestCRUDRead(t *testing.T) {
 		assert.Contains(t, body, "END:VCALENDAR")
 	})
 
-	t.Run("GET returns correct Content-Type", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		rec := caldavGET(t, e, "/dav/projects/36/uid-caldav-test.ics")
-
-		assert.Equal(t, http.StatusOK, rec.Code)
-		contentType := rec.Header().Get("Content-Type")
-		// Should be text/calendar per RFC 4791
-		assert.Contains(t, contentType, "text/calendar",
-			"GET on .ics resource should return Content-Type: text/calendar, got: %s", contentType)
-	})
-
-	t.Run("GET returns ETag header", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		rec := caldavGET(t, e, "/dav/projects/36/uid-caldav-test.ics")
-
-		assert.Equal(t, http.StatusOK, rec.Code)
-		etag := rec.Header().Get("ETag")
-		assert.NotEmpty(t, etag, "GET response should include ETag header")
-	})
-
 	t.Run("GET nonexistent task returns 404", func(t *testing.T) {
 		e := setupTestEnv(t)
 
@@ -192,13 +160,6 @@ func TestCRUDRead(t *testing.T) {
 		assert.Contains(t, body, "uid-caldav-test")
 	})
 
-	t.Run("GET task with .ics suffix works", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		rec := caldavGET(t, e, "/dav/projects/36/uid-caldav-test.ics")
-		assert.Equal(t, http.StatusOK, rec.Code)
-	})
-
 	t.Run("GET task without .ics suffix works", func(t *testing.T) {
 		e := setupTestEnv(t)
 
@@ -209,6 +170,93 @@ func TestCRUDRead(t *testing.T) {
 		assert.True(t, rec.Code == http.StatusOK || rec.Code == http.StatusNotFound,
 			"GET without .ics should return 200 or 404, got %d", rec.Code)
 	})
+}
+
+func assertLastModified(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	lastMod := rec.Header().Get("Last-Modified")
+	parsed, err := http.ParseTime(lastMod)
+	require.NoError(t, err, "Last-Modified %q", lastMod)
+	assert.Greater(t, parsed.Year(), 2000, "Last-Modified %q", lastMod)
+}
+
+func TestGETAndHEADTask(t *testing.T) {
+	e := setupTestEnv(t)
+
+	get := caldavGET(t, e, taskHref)
+	head := caldavRequest(t, e, http.MethodHead, taskHref, "", nil)
+
+	require.Equal(t, http.StatusOK, get.Code)
+	require.Equal(t, http.StatusOK, head.Code)
+
+	assert.Equal(t, "text/calendar; component=vcalendar", get.Header().Get("Content-Type"))
+	etag := get.Header().Get("ETag")
+	assert.Regexp(t, `^"40-\d+"$`, etag)
+	assertLastModified(t, get)
+	assert.Equal(t, 1, strings.Count(get.Body.String(), "BEGIN:VTODO"))
+
+	for _, h := range []string{
+		"Content-Type",
+		"ETag",
+		"Last-Modified",
+	} {
+		assert.Equal(t, get.Header().Get(h), head.Header().Get(h), h)
+	}
+	assert.Empty(t, head.Body.String())
+}
+
+func TestHEADMissingTask(t *testing.T) {
+	e := setupTestEnv(t)
+
+	rec := caldavRequest(t, e, http.MethodHead, "/dav/projects/36/nonexistent-uid.ics", "", nil)
+
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Empty(t, rec.Body.String())
+}
+
+func TestGETCollection(t *testing.T) {
+	e := setupTestEnv(t)
+
+	rec := caldavGET(t, e, "/dav/projects/36")
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "text/calendar", rec.Header().Get("Content-Type"))
+	assertLastModified(t, rec)
+	assert.Equal(t, len(project36TaskTitles), strings.Count(rec.Body.String(), "BEGIN:VTODO"))
+
+	propfind := caldavPROPFIND(t, e, "/dav/projects/36", "0", PropfindDiscoveryProps)
+	require.Equal(t, 207, propfind.Code)
+	responses := parseDAVResponses(t, propfind)
+	require.Len(t, responses, 1)
+	assert.Equal(t, responses[0].Propstats[200][davName("getetag")].canonical(), rec.Header().Get("ETag"))
+}
+
+func TestGETNonCalendarResources(t *testing.T) {
+	t.Run("home set", func(t *testing.T) {
+		e := setupTestEnv(t)
+
+		rec := caldavGET(t, e, "/dav/projects")
+
+		assert.Equal(t, http.StatusInternalServerError, rec.Code, "Body:\n%s", rec.Body.String())
+	})
+
+	// An empty calendar body with an empty ETag and a zero Last-Modified.
+	for _, path := range []string{
+		"/dav/",
+		"/dav/principals/user15/",
+	} {
+		t.Run(path, func(t *testing.T) {
+			e := setupTestEnv(t)
+
+			rec := caldavGET(t, e, path)
+
+			require.Equal(t, http.StatusOK, rec.Code, "Body:\n%s", rec.Body.String())
+			assert.Equal(t, "text/calendar; component=vcalendar", rec.Header().Get("Content-Type"))
+			assert.Equal(t, []string{""}, rec.Header()["Etag"])
+			assert.Equal(t, zeroLastMod, rec.Header().Get("Last-Modified"))
+			assert.Empty(t, rec.Body.String())
+		})
+	}
 }
 
 func TestCRUDUpdate(t *testing.T) {
@@ -278,6 +326,170 @@ func TestCRUDUpdate(t *testing.T) {
 		// Verify UID is preserved
 		rec3 := caldavGET(t, e, "/dav/projects/36/test-preserve-uid.ics")
 		assert.Contains(t, rec3.Body.String(), "UID:test-preserve-uid")
+	})
+}
+
+func assertETagHeader(t *testing.T, rec *httptest.ResponseRecorder, want bool) {
+	t.Helper()
+	etag, has := rec.Header()["Etag"]
+	if want {
+		require.True(t, has, "expected an ETag header")
+		assert.NotEmpty(t, etag[0])
+		return
+	}
+	assert.False(t, has, "expected no ETag header, got %v", etag)
+}
+
+func assertSummary(t *testing.T, e *echo.Echo, path, summary string) {
+	t.Helper()
+	rec := caldavGET(t, e, path)
+	require.Equal(t, http.StatusOK, rec.Code, "GET %s. Body:\n%s", path, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "SUMMARY:"+summary)
+}
+
+func TestPUTCreatePreconditions(t *testing.T) {
+	const uid = "put-create"
+	const path = "/dav/projects/36/" + uid + ".ics"
+
+	tests := []struct {
+		name    string
+		headers map[string]string
+		status  int
+	}{
+		{
+			name:   "no headers",
+			status: http.StatusCreated,
+		},
+		{
+			name:    "If-Match etag",
+			headers: map[string]string{"If-Match": `"x"`},
+			status:  http.StatusPreconditionFailed,
+		},
+		{
+			name:    "If-Match star",
+			headers: map[string]string{"If-Match": "*"},
+			status:  http.StatusPreconditionFailed,
+		},
+		{
+			name:    "If-None-Match star",
+			headers: map[string]string{"If-None-Match": "*"},
+			status:  http.StatusCreated,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupTestEnv(t)
+
+			rec := caldavPUTWith(t, e, path, NewVTodo(uid, "Created").Build(), tc.headers)
+
+			require.Equal(t, tc.status, rec.Code, "Body:\n%s", rec.Body.String())
+			created := tc.status == http.StatusCreated
+			assertETagHeader(t, rec, created)
+			if created {
+				assertSummary(t, e, path, "Created")
+			} else {
+				assert.Equal(t, http.StatusNotFound, caldavGET(t, e, path).Code)
+			}
+		})
+	}
+}
+
+func TestPUTUpdatePreconditions(t *testing.T) {
+	const uid = "put-update"
+	const path = "/dav/projects/36/" + uid + ".ics"
+
+	tests := []struct {
+		name    string
+		headers func(etag string) map[string]string
+		status  int
+	}{
+		{
+			name:    "no headers",
+			headers: func(string) map[string]string { return nil },
+			// caldav-go answers an update with 201 rather than 200/204.
+			status: http.StatusCreated,
+		},
+		{
+			name:    "matching If-Match",
+			headers: func(etag string) map[string]string { return map[string]string{"If-Match": etag} },
+			status:  http.StatusCreated,
+		},
+		{
+			name:    "If-Match star",
+			headers: func(string) map[string]string { return map[string]string{"If-Match": "*"} },
+			status:  http.StatusCreated,
+		},
+		{
+			name:    "stale If-Match",
+			headers: func(string) map[string]string { return map[string]string{"If-Match": `"stale"`} },
+			status:  http.StatusPreconditionFailed,
+		},
+		{
+			name:    "If-None-Match star",
+			headers: func(string) map[string]string { return map[string]string{"If-None-Match": "*"} },
+			status:  http.StatusPreconditionFailed,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupTestEnv(t)
+			require.Equal(t, http.StatusCreated, caldavPUT(t, e, path, NewVTodo(uid, "Original").Build()).Code)
+			etag := caldavGET(t, e, path).Header().Get("ETag")
+			require.NotEmpty(t, etag)
+
+			rec := caldavPUTWith(t, e, path, NewVTodo(uid, "Updated").Build(), tc.headers(etag))
+
+			require.Equal(t, tc.status, rec.Code, "Body:\n%s", rec.Body.String())
+			updated := tc.status == http.StatusCreated
+			assertETagHeader(t, rec, updated)
+			if updated {
+				assertSummary(t, e, path, "Updated")
+			} else {
+				assertSummary(t, e, path, "Original")
+			}
+		})
+	}
+}
+
+// ProjectHandler parses the body of a PUT on a collection URL as a task and hands it on.
+func TestPUTOnCollection(t *testing.T) {
+	t.Run("new UID creates the task", func(t *testing.T) {
+		for _, path := range []string{
+			"/dav/projects/36",
+			"/dav/projects/36/",
+		} {
+			t.Run(path, func(t *testing.T) {
+				e := setupTestEnv(t)
+				const uid = "put-on-collection"
+
+				rec := caldavPUT(t, e, path, NewVTodo(uid, "Via collection").Build())
+
+				require.Equal(t, http.StatusCreated, rec.Code, "Body:\n%s", rec.Body.String())
+				assertETagHeader(t, rec, true)
+				assertSummary(t, e, "/dav/projects/36/"+uid+".ics", "Via collection")
+			})
+		}
+	})
+
+	t.Run("existing UID updates the task", func(t *testing.T) {
+		e := setupTestEnv(t)
+
+		rec := caldavPUT(t, e, "/dav/projects/36", NewVTodo("uid-caldav-test", "Overwritten via collection").Build())
+
+		require.Equal(t, http.StatusCreated, rec.Code, "Body:\n%s", rec.Body.String())
+		assertETagHeader(t, rec, true)
+		assertSummary(t, e, taskHref, "Overwritten via collection")
+	})
+
+	t.Run("home set", func(t *testing.T) {
+		e := setupTestEnv(t)
+
+		rec := caldavPUT(t, e, "/dav/projects", NewVTodo("put-on-home", "Via home").Build())
+
+		assert.Equal(t, http.StatusNotFound, rec.Code, "Body:\n%s", rec.Body.String())
+		assertETagHeader(t, rec, false)
 	})
 }
 
@@ -363,4 +575,49 @@ func TestCRUDDelete(t *testing.T) {
 		rec = caldavGET(t, e, path)
 		assert.Equal(t, http.StatusNotFound, rec.Code, "Task should be gone after delete")
 	})
+}
+
+func TestDELETE(t *testing.T) {
+	t.Run("collection", func(t *testing.T) {
+		e := setupTestEnv(t)
+
+		rec := caldavDELETE(t, e, "/dav/projects/36")
+
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, "Body:\n%s", rec.Body.String())
+		assert.Empty(t, rec.Body.String())
+		assert.Equal(t, http.StatusOK, caldavGET(t, e, taskHref).Code)
+	})
+
+	t.Run("home set", func(t *testing.T) {
+		e := setupTestEnv(t)
+
+		rec := caldavDELETE(t, e, "/dav/projects")
+
+		assert.Equal(t, http.StatusInternalServerError, rec.Code, "Body:\n%s", rec.Body.String())
+	})
+
+	t.Run("stale If-Match", func(t *testing.T) {
+		e := setupTestEnv(t)
+
+		rec := caldavRequest(t, e, http.MethodDelete, taskHref, "", map[string]string{"If-Match": `"stale"`})
+
+		assert.Equal(t, http.StatusPreconditionFailed, rec.Code, "Body:\n%s", rec.Body.String())
+		assert.Equal(t, http.StatusOK, caldavGET(t, e, taskHref).Code)
+	})
+
+	for name, ifMatch := range map[string]func(etag string) string{
+		"matching If-Match": func(etag string) string { return etag },
+		"If-Match star":     func(string) string { return "*" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setupTestEnv(t)
+			etag := caldavGET(t, e, taskHref).Header().Get("ETag")
+			require.NotEmpty(t, etag)
+
+			rec := caldavRequest(t, e, http.MethodDelete, taskHref, "", map[string]string{"If-Match": ifMatch(etag)})
+
+			assert.Equal(t, http.StatusNoContent, rec.Code, "Body:\n%s", rec.Body.String())
+			assert.Equal(t, http.StatusNotFound, caldavGET(t, e, taskHref).Code)
+		})
+	}
 }

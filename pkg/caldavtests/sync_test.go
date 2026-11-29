@@ -26,19 +26,6 @@ import (
 )
 
 func TestETagBehavior(t *testing.T) {
-	t.Run("GET returns ETag header", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		rec := caldavGET(t, e, "/dav/projects/36/uid-caldav-test.ics")
-		assert.Equal(t, http.StatusOK, rec.Code)
-
-		etag := rec.Header().Get("ETag")
-		assert.NotEmpty(t, etag, "GET should return an ETag header")
-		// ETag must be a quoted string per HTTP spec
-		assert.True(t, len(etag) >= 2 && etag[0] == '"' && etag[len(etag)-1] == '"',
-			"ETag must be a quoted string. Got: %s", etag)
-	})
-
 	t.Run("Same resource returns same ETag on repeated GET", func(t *testing.T) {
 		e := setupTestEnv(t)
 
@@ -81,26 +68,6 @@ func TestETagBehavior(t *testing.T) {
 		if etag1 != "" && etag2 != "" {
 			assert.NotEqual(t, etag1, etag2,
 				"ETag should change after task is updated. Before: %s, After: %s", etag1, etag2)
-		}
-	})
-
-	t.Run("PROPFIND ETag matches GET ETag", func(t *testing.T) {
-		t.Skip("Known bug: caldav-go formats ETags differently in HTTP headers vs XML properties")
-		e := setupTestEnv(t)
-
-		// Get ETag via GET
-		getResp := caldavGET(t, e, "/dav/projects/36/uid-caldav-test.ics")
-		getETag := getResp.Header().Get("ETag")
-
-		// Get ETag via PROPFIND
-		propfindResp := caldavPROPFIND(t, e, "/dav/projects/36/uid-caldav-test.ics", "0", PropfindResourceProperties)
-		ms := parseMultistatus(t, propfindResp)
-		require.Len(t, ms.Responses, 1)
-		propfindETag := getSuccessfulProp(t, ms.Responses[0]).GetETag
-
-		if getETag != "" && propfindETag != "" {
-			assert.Equal(t, getETag, propfindETag,
-				"ETag from GET and PROPFIND should match")
 		}
 	})
 
@@ -196,47 +163,6 @@ func TestConditionalRequests(t *testing.T) {
 	// RFC 4918 requires support for conditional requests using ETags.
 	// If-Match prevents lost updates (optimistic concurrency).
 	// If-None-Match prevents unnecessary downloads.
-
-	t.Run("PUT with matching If-Match succeeds", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		// Create a task and get its ETag
-		vtodo := NewVTodo("if-match-test", "If-Match Test").Build()
-		caldavPUT(t, e, "/dav/projects/36/if-match-test.ics", vtodo)
-
-		getRec := caldavGET(t, e, "/dav/projects/36/if-match-test.ics")
-		etag := getRec.Header().Get("ETag")
-		require.NotEmpty(t, etag, "Need an ETag for this test")
-
-		// Update with correct If-Match
-		vtodoUpdated := NewVTodo("if-match-test", "If-Match Test Updated").Build()
-		rec := caldavRequest(t, e, http.MethodPut, "/dav/projects/36/if-match-test.ics", vtodoUpdated, map[string]string{
-			"Content-Type": "text/calendar; charset=utf-8",
-			"If-Match":     etag,
-		})
-
-		assert.True(t, rec.Code >= 200 && rec.Code < 300,
-			"PUT with matching If-Match should succeed. Got %d", rec.Code)
-	})
-
-	t.Run("PUT with non-matching If-Match returns 412", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		// Create a task
-		vtodo := NewVTodo("if-match-fail", "If-Match Fail Test").Build()
-		caldavPUT(t, e, "/dav/projects/36/if-match-fail.ics", vtodo)
-
-		// Try to update with wrong ETag
-		vtodoUpdated := NewVTodo("if-match-fail", "Should Not Update").Build()
-		rec := caldavRequest(t, e, http.MethodPut, "/dav/projects/36/if-match-fail.ics", vtodoUpdated, map[string]string{
-			"Content-Type": "text/calendar; charset=utf-8",
-			"If-Match":     `"wrong-etag"`,
-		})
-
-		assert.Equal(t, http.StatusPreconditionFailed, rec.Code,
-			"PUT with non-matching If-Match should return 412 Precondition Failed. Got %d.\n"+
-				"If this fails, the server doesn't support conditional PUT — a common CalDAV bug.", rec.Code)
-	})
 
 	t.Run("GET with matching If-None-Match returns 304", func(t *testing.T) {
 		t.Skip("Known limitation: caldav-go does not implement If-None-Match conditional requests")

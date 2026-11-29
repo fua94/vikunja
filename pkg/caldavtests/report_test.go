@@ -17,7 +17,8 @@
 package caldavtests
 
 import (
-	"strings"
+	"encoding/xml"
+	"net/http"
 	"testing"
 
 	ics "github.com/arran4/golang-ical"
@@ -29,40 +30,6 @@ func TestReportCalendarQuery(t *testing.T) {
 	// RFC 4791 §7.8 (rfc4791.txt line 1967):
 	// "The CALDAV:calendar-query REPORT performs a search for all calendar
 	//  object resources that match a specified filter."
-
-	t.Run("calendar-query returns 207 Multi-Status", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		rec := caldavREPORT(t, e, "/dav/projects/36", ReportCalendarQuery)
-
-		assertResponseStatus(t, rec, 207)
-	})
-
-	t.Run("calendar-query returns all tasks in project", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		rec := caldavREPORT(t, e, "/dav/projects/36", ReportCalendarQuery)
-
-		assertResponseStatus(t, rec, 207)
-		ms := parseMultistatus(t, rec)
-
-		// Project 36 has 5 tasks in fixtures (40, 41, 42, 43, 45)
-		assert.Len(t, ms.Responses, 5,
-			"Should return all 5 tasks from project 36")
-	})
-
-	t.Run("calendar-query responses include ETag", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		rec := caldavREPORT(t, e, "/dav/projects/36", ReportCalendarQuery)
-
-		ms := parseMultistatus(t, rec)
-		for _, r := range ms.Responses {
-			prop := getSuccessfulProp(t, r)
-			assert.NotEmpty(t, prop.GetETag,
-				"Each response should include an ETag. Href: %s", r.Href)
-		}
-	})
 
 	t.Run("calendar-query responses include valid calendar-data", func(t *testing.T) {
 		e := setupTestEnv(t)
@@ -84,21 +51,6 @@ func TestReportCalendarQuery(t *testing.T) {
 
 			summary := getVTodoProperty(vtodo, ics.ComponentPropertySummary)
 			assert.NotEmpty(t, summary, "VTODO %d should have a SUMMARY", i)
-		}
-	})
-
-	t.Run("calendar-query response hrefs point to correct resources", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		rec := caldavREPORT(t, e, "/dav/projects/36", ReportCalendarQuery)
-
-		ms := parseMultistatus(t, rec)
-		for _, r := range ms.Responses {
-			// Each href should be a valid task URL containing the project ID and .ics
-			assert.Contains(t, r.Href, "/dav/projects/",
-				"Href should contain /dav/projects/")
-			assert.True(t, strings.HasSuffix(r.Href, ".ics"),
-				"Href should end with .ics. Got: %s", r.Href)
 		}
 	})
 
@@ -189,33 +141,6 @@ func TestReportCalendarMultiget(t *testing.T) {
 		assert.Equal(t, "uid-caldav-test", getVTodoProperty(vtodo, ics.ComponentPropertyUniqueId))
 	})
 
-	t.Run("calendar-multiget with nonexistent href returns 404 for that href", func(t *testing.T) {
-		e := setupTestEnv(t)
-
-		body := ReportCalendarMultiget(
-			"/dav/projects/36/uid-caldav-test.ics",
-			"/dav/projects/36/nonexistent-uid.ics",
-		)
-
-		rec := caldavREPORT(t, e, "/dav/projects/36", body)
-
-		assertResponseStatus(t, rec, 207)
-		ms := parseMultistatus(t, rec)
-
-		// Should still return results — the existing task should be there
-		// The nonexistent one might be absent or have a 404 propstat
-		foundExisting := false
-		for _, r := range ms.Responses {
-			if strings.Contains(r.Href, "uid-caldav-test") {
-				foundExisting = true
-				prop := getSuccessfulProp(t, r)
-				assert.NotEmpty(t, prop.CalendarData)
-			}
-		}
-		assert.True(t, foundExisting,
-			"Should still return the existing task even when one href is invalid")
-	})
-
 	t.Run("calendar-multiget with empty href list returns empty", func(t *testing.T) {
 		e := setupTestEnv(t)
 
@@ -249,4 +174,119 @@ func TestReportCalendarMultiget(t *testing.T) {
 		assert.Equal(t, propfindEtag, reportEtag,
 			"ETag from PROPFIND and calendar-multiget should match")
 	})
+}
+
+func calendarQueryWithTodoFilter(todoFilter string) string {
+	return `<?xml version="1.0" encoding="utf-8" ?>
+<C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:">
+  <D:prop>
+    <D:getetag/>
+  </D:prop>
+  <C:filter>
+    <C:comp-filter name="VCALENDAR">
+      <C:comp-filter name="VTODO">` + todoFilter + `</C:comp-filter>
+    </C:comp-filter>
+  </C:filter>
+</C:calendar-query>`
+}
+
+func etagOnly(hrefs ...string) []expectedDAVResponse {
+	out := make([]expectedDAVResponse, 0, len(hrefs))
+	for _, href := range hrefs {
+		out = append(out, expectedDAVResponse{
+			href: href,
+			ok:   map[xml.Name]string{davName("getetag"): anyValue},
+		})
+	}
+	return out
+}
+
+func project36TaskHrefs() []string {
+	hrefs := make([]string, 0, len(project36TaskTitles))
+	for href := range project36TaskTitles {
+		hrefs = append(hrefs, href)
+	}
+	return hrefs
+}
+
+func TestReportCalendarMultigetMissingAndForeignHrefs(t *testing.T) {
+	e := setupTestEnv(t)
+	const missing = "/dav/projects/36/nonexistent-uid.ics"
+
+	rec := caldavREPORT(t, e, "/dav/projects/36", ReportCalendarMultiget(
+		taskHref,
+		missing,
+		// Exists and is readable, but lives outside the requested collection: silently skipped.
+		"/dav/projects/38/uid-caldav-test-child-task-2.ics",
+	))
+
+	require.Equal(t, 207, rec.Code, "Body:\n%s", rec.Body.String())
+	assertDAVResponses(t, rec, []expectedDAVResponse{
+		{
+			href: taskHref,
+			ok: map[xml.Name]string{
+				davName("getetag"):       anyValue,
+				calName("calendar-data"): anyValue,
+			},
+		},
+		{
+			href:   missing,
+			status: http.StatusNotFound,
+		},
+	})
+}
+
+func TestReportUnknownType(t *testing.T) {
+	e := setupTestEnv(t)
+
+	rec := caldavREPORT(t, e, "/dav/projects/36", `<?xml version="1.0" encoding="utf-8" ?>
+<C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <C:time-range start="20060104T140000Z" end="20060105T220000Z"/>
+</C:free-busy-query>`)
+
+	assert.Equal(t, http.StatusPreconditionFailed, rec.Code)
+	assert.Empty(t, rec.Body.String())
+}
+
+func TestReportCalendarQueryFilters(t *testing.T) {
+	tests := []struct {
+		name   string
+		filter string
+		hrefs  []string
+	}{
+		{
+			name:  "VTODO comp-filter only",
+			hrefs: project36TaskHrefs(),
+		},
+		{
+			// No fixture task falls into this range; time-range is not evaluated for VTODOs.
+			name:   "time-range",
+			filter: `<C:time-range start="20300101T000000Z" end="20300102T000000Z"/>`,
+			hrefs:  project36TaskHrefs(),
+		},
+		{
+			name:   "prop-filter text-match",
+			filter: `<C:prop-filter name="SUMMARY"><C:text-match collation="i;ascii-casemap">Child</C:text-match></C:prop-filter>`,
+			hrefs:  []string{"/dav/projects/36/uid-caldav-test-child-task.ics"},
+		},
+		{
+			name:   "prop-filter text-match is case-insensitive",
+			filter: `<C:prop-filter name="SUMMARY"><C:text-match collation="i;ascii-casemap">child TASK</C:text-match></C:prop-filter>`,
+			hrefs:  []string{"/dav/projects/36/uid-caldav-test-child-task.ics"},
+		},
+		{
+			name:   "prop-filter text-match without hits",
+			filter: `<C:prop-filter name="SUMMARY"><C:text-match collation="i;ascii-casemap">no such summary</C:text-match></C:prop-filter>`,
+		},
+	}
+
+	e := setupTestEnv(t)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := caldavREPORT(t, e, "/dav/projects/36", calendarQueryWithTodoFilter(tc.filter))
+
+			require.Equal(t, 207, rec.Code, "Body:\n%s", rec.Body.String())
+			assertDAVResponses(t, rec, etagOnly(tc.hrefs...))
+		})
+	}
 }
