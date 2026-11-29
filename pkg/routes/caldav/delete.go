@@ -17,7 +17,6 @@
 package caldav
 
 import (
-	"fmt"
 	"net/http"
 
 	caldavpkg "code.vikunja.io/api/pkg/caldav"
@@ -26,24 +25,12 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-func serveDelete(c *echo.Context, u *user.User, t target) error {
-	switch t := t.(type) {
-	case entryTarget, principalTarget, homeSetTarget:
-		return methodNotAllowed(c, u, t)
-	case collectionTarget:
-		// Without Allow: it would list the DELETE of the collection's objects.
-		if err := caldavpkg.CheckRead(t.calendar, u); err != nil {
-			return writeError(c, err)
-		}
-		return c.NoContent(http.StatusMethodNotAllowed)
-	case taskTarget:
-		err := caldavpkg.DeleteObject(c.Request().Context(), t.collection.calendar, u, t.uid, preconditionsOf(c.Request().Header))
-		if err != nil {
-			return writeError(c, err)
-		}
-		return c.NoContent(http.StatusNoContent)
+func deleteTask(c *echo.Context, u *user.User, t taskTarget) error {
+	err := caldavpkg.DeleteObject(c.Request().Context(), t.collection.calendar, u, t.uid, preconditionsOf(c.Request().Header))
+	if err != nil {
+		return writeError(c, err)
 	}
-	return writeError(c, fmt.Errorf("unhandled caldav target %T", t))
+	return c.NoContent(http.StatusNoContent)
 }
 
 func preconditionsOf(h http.Header) caldavpkg.Preconditions {

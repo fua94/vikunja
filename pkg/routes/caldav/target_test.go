@@ -23,13 +23,14 @@ import (
 
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/models"
+	"code.vikunja.io/api/pkg/user"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func resolveFor(t *testing.T, resolve targetResolver, path string, params echo.PathValues) (target, error) {
+func resolveFor[T target](t *testing.T, resolve func(*echo.Context, *user.User) (T, error), path string, params echo.PathValues) (T, error) {
 	t.Helper()
 	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, path, nil), httptest.NewRecorder())
 	if params != nil {
@@ -74,26 +75,23 @@ func TestResolveTarget(t *testing.T) {
 	t.Run("project collection", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
-		got, err := resolveFor(t, resolveProjects, projectPath(36), projectParams(36))
+		got, err := resolveFor(t, resolveCollection, projectPath(36), projectParams(36))
 		require.NoError(t, err)
-		require.IsType(t, collectionTarget{}, got)
-		assert.Equal(t, int64(36), got.(collectionTarget).calendar.Project().ID)
+		assert.Equal(t, int64(36), got.calendar.Project().ID)
 	})
 
 	t.Run("favorites collection", func(t *testing.T) {
-		got, err := resolveFor(t, resolveProjects, projectPath(models.FavoritesPseudoProjectID), projectParams(models.FavoritesPseudoProjectID))
+		got, err := resolveFor(t, resolveCollection, projectPath(models.FavoritesPseudoProjectID), projectParams(models.FavoritesPseudoProjectID))
 		require.NoError(t, err)
-		require.IsType(t, collectionTarget{}, got)
-		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.(collectionTarget).calendar.Project().ID)
+		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.calendar.Project().ID)
 	})
 
 	t.Run("saved filter collection", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
-		got, err := resolveFor(t, resolveProjects, projectPath(-2), projectParams(-2))
+		got, err := resolveFor(t, resolveCollection, projectPath(-2), projectParams(-2))
 		require.NoError(t, err)
-		require.IsType(t, collectionTarget{}, got)
-		project := got.(collectionTarget).calendar.Project()
+		project := got.calendar.Project()
 		assert.Equal(t, int64(-2), project.ID)
 		assert.Equal(t, "testfilter1", project.Title)
 	})
@@ -109,7 +107,7 @@ func TestResolveTarget(t *testing.T) {
 				Name:  "project",
 				Value: id,
 			}}
-			_, err := resolveFor(t, resolveProjects, "/dav/projects/"+id, params)
+			_, err := resolveFor(t, resolveCollection, "/dav/projects/"+id, params)
 			requireNotFound(t, err)
 
 			_, err = resolveFor(t, resolveTask, "/dav/projects/"+id+"/uid.ics", append(params, echo.PathValue{
@@ -126,15 +124,13 @@ func TestResolveTarget(t *testing.T) {
 		// The task param is ignored: routers disagree on whether it arrives decoded.
 		got, err := resolveFor(t, resolveTask, "/dav/projects/36/uid-caldav-test", taskParams(36, "decoy"))
 		require.NoError(t, err)
-		require.IsType(t, taskTarget{}, got)
-		task := got.(taskTarget)
-		assert.Equal(t, "uid-caldav-test", task.uid)
-		assert.Equal(t, int64(36), task.collection.calendar.Project().ID)
+		assert.Equal(t, "uid-caldav-test", got.uid)
+		assert.Equal(t, int64(36), got.collection.calendar.Project().ID)
 	})
 
 	t.Run("task in a pseudo collection", func(t *testing.T) {
 		got, err := resolveFor(t, resolveTask, "/dav/projects/-1/uid.ics", taskParams(models.FavoritesPseudoProjectID, "uid"))
 		require.NoError(t, err)
-		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.(taskTarget).collection.calendar.Project().ID)
+		assert.Equal(t, int64(models.FavoritesPseudoProjectID), got.collection.calendar.Project().ID)
 	})
 }

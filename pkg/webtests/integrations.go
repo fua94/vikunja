@@ -189,41 +189,25 @@ func newTestRequestWithLinkShare(t *testing.T, method string, handler echo.Handl
 	return
 }
 
-func newCaldavTestRequestWithUser(t *testing.T, e *echo.Echo, method string, handler echo.HandlerFunc, user *user.User, payload string, queryParams url.Values, urlParams map[string]string) (rec *httptest.ResponseRecorder, err error) {
-	var c *echo.Context
-	c, rec = createRequest(e, method, payload, queryParams, urlParams)
-	c.Request().Header.Set(echo.HeaderContentType, echo.MIMETextPlain)
-	setCaldavRequestPath(c, urlParams)
-
-	result, _ := caldav.BasicAuth(c, user.Username, "12345678")
-	if !result {
-		t.Error("BasicAuth for caldav failed")
-		t.FailNow()
-	}
-	err = handler(c)
-	return
-}
-
-// createRequest sets path values out of band, but the caldav handlers and caldav-go
-// both read the resource off the request path, so the fixture has to carry a real one.
-func setCaldavRequestPath(c *echo.Context, urlParams map[string]string) {
-	project, has := urlParams["project"]
-	if !has {
-		return
-	}
-
-	path := caldav.ProjectBasePath + "/" + project
+// newCaldavTestRequestWithUser serves a request on a project or task URL through the router.
+func newCaldavTestRequestWithUser(t *testing.T, e *echo.Echo, method string, u *user.User, payload string, urlParams map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	path := caldav.ProjectBasePath + "/" + urlParams["project"]
 	if task, has := urlParams["task"]; has {
 		path += "/" + url.PathEscape(task) + ".ics"
 	}
+	return serveCaldav(e, method, u, path, payload, nil)
+}
 
-	u, err := url.Parse(path)
-	if err != nil {
-		panic(err)
+func serveCaldav(e *echo.Echo, method string, u *user.User, path, payload string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(payload))
+	req.SetBasicAuth(u.Username, "12345678")
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
-	c.Request().URL.Path = u.Path
-	c.Request().URL.RawPath = u.RawPath
-	c.Request().RequestURI = path
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	return rec
 }
 
 func assertHandlerErrorCode(t *testing.T, err error, expectedErrorCode int) {

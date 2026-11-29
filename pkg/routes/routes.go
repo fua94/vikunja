@@ -229,8 +229,7 @@ func RegisterRoutes(e *echo.Echo) {
 		// Reserve the failure budget before bcrypt runs.
 		wkg.Use(basicAuthRateLimit)
 		wkg.Use(middleware.BasicAuth(caldav.BasicAuth))
-		wkg.Any("/caldav", caldav.PrincipalHandler)
-		wkg.Any("/caldav/", caldav.PrincipalHandler)
+		registerCalDavRoute(wkg, caldav.PrincipalMethodNotAllowed, calDavPrincipalHandlers, "/caldav", "/caldav/")
 		c := e.Group("/dav")
 		c.Use(basicAuthRateLimit)
 		registerCalDavRoutes(c)
@@ -1076,21 +1075,58 @@ func registerMigrations(m *echo.Group) {
 	csvFileMigrator.RegisterRoutes(m)
 }
 
-func registerCalDavRoutes(c *echo.Group) {
+var calDavPrincipalHandlers = map[string]echo.HandlerFunc{
+	http.MethodOptions: caldav.PrincipalOptions,
+	http.MethodGet:     caldav.PrincipalGet,
+	http.MethodHead:    caldav.PrincipalGet,
+	echo.PROPFIND:      caldav.PrincipalPropfind,
+}
 
-	// Basic auth middleware
+func registerCalDavRoutes(c *echo.Group) {
 	c.Use(middleware.BasicAuth(caldav.BasicAuth))
 
 	// THIS is the entry point for caldav clients, otherwise projects will show up double
-	c.Any("", caldav.EntryHandler)
-	c.Any("/", caldav.EntryHandler)
-	c.Any("/principals/*", caldav.PrincipalHandler)
-	c.Any("/principals/*/", caldav.PrincipalHandler)
-	c.Any("/projects", caldav.ProjectHandler)
-	c.Any("/projects/", caldav.ProjectHandler)
-	c.Any("/projects/:project", caldav.ProjectHandler)
-	c.Any("/projects/:project/", caldav.ProjectHandler)
-	c.Any("/projects/:project/:task", caldav.TaskHandler) // Mostly used for editing
+	registerCalDavRoute(c, caldav.EntryMethodNotAllowed, map[string]echo.HandlerFunc{
+		http.MethodOptions: caldav.EntryOptions,
+		http.MethodGet:     caldav.EntryGet,
+		http.MethodHead:    caldav.EntryGet,
+		echo.PROPFIND:      caldav.EntryPropfind,
+	}, "", "/")
+	registerCalDavRoute(c, caldav.PrincipalMethodNotAllowed, calDavPrincipalHandlers, "/principals/*", "/principals/*/")
+	registerCalDavRoute(c, caldav.HomeSetMethodNotAllowed, map[string]echo.HandlerFunc{
+		http.MethodOptions: caldav.HomeSetOptions,
+		echo.PROPFIND:      caldav.HomeSetPropfind,
+	}, "/projects", "/projects/")
+	registerCalDavRoute(c, caldav.CollectionMethodNotAllowed, map[string]echo.HandlerFunc{
+		http.MethodOptions: caldav.CollectionOptions,
+		http.MethodGet:     caldav.CollectionGet,
+		http.MethodHead:    caldav.CollectionGet,
+		http.MethodPut:     caldav.CollectionPut,
+		echo.PROPFIND:      caldav.CollectionPropfind,
+		"PROPPATCH":        caldav.CollectionPropPatch,
+		echo.REPORT:        caldav.CollectionReport,
+	}, "/projects/:project", "/projects/:project/")
+	registerCalDavRoute(c, caldav.TaskMethodNotAllowed, map[string]echo.HandlerFunc{
+		http.MethodOptions: caldav.TaskOptions,
+		http.MethodGet:     caldav.TaskGet,
+		http.MethodHead:    caldav.TaskGet,
+		http.MethodPut:     caldav.TaskPut,
+		http.MethodDelete:  caldav.TaskDelete,
+		echo.PROPFIND:      caldav.TaskPropfind,
+		"PROPPATCH":        caldav.TaskPropPatch,
+		echo.REPORT:        caldav.TaskReport,
+	}, "/projects/:project/:task")
+}
+
+// Apple clients append a trailing slash, hence two paths for collections. notAllowed
+// is a group route because the router's own 405 would skip BasicAuth.
+func registerCalDavRoute(g *echo.Group, notAllowed echo.HandlerFunc, handlers map[string]echo.HandlerFunc, paths ...string) {
+	for _, path := range paths {
+		for method, handler := range handlers {
+			g.Add(method, path, handler)
+		}
+		g.Any(path, notAllowed)
+	}
 }
 
 // Never the raw URI: share hashes ride in the path and reset/confirm tokens in the query.

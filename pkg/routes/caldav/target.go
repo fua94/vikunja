@@ -65,19 +65,17 @@ func targetCalendar(t target) caldavpkg.Calendar {
 	return nil
 }
 
-type targetResolver func(c *echo.Context, u *user.User) (target, error)
-
-func resolveEntry(*echo.Context, *user.User) (target, error) {
+func resolveEntry(*echo.Context, *user.User) (entryTarget, error) {
 	return entryTarget{}, nil
 }
 
-func resolvePrincipal(c *echo.Context, u *user.User) (target, error) {
+func resolvePrincipal(c *echo.Context, u *user.User) (principalTarget, error) {
 	path := c.Request().URL.Path
 	if isWellKnownPath(path) {
 		return principalTarget{href: path}, nil
 	}
 	if !isOwnPrincipalPath(path, u.Username) {
-		return nil, errNotFound
+		return principalTarget{}, errNotFound
 	}
 	return principalTarget{href: principalPathForUser(u.Username)}, nil
 }
@@ -95,23 +93,23 @@ func isOwnPrincipalPath(path, username string) bool {
 	return strings.TrimSuffix(rest, "/") == username
 }
 
-func resolveProjects(c *echo.Context, _ *user.User) (target, error) {
-	param := c.Param("project")
-	if param == "" {
-		return homeSetTarget{}, nil
-	}
-	calendar, err := loadCalendar(param)
+func resolveHomeSet(*echo.Context, *user.User) (homeSetTarget, error) {
+	return homeSetTarget{}, nil
+}
+
+func resolveCollection(c *echo.Context, _ *user.User) (collectionTarget, error) {
+	calendar, err := loadCalendar(c.Param("project"))
 	if err != nil {
-		return nil, err
+		return collectionTarget{}, err
 	}
 	return collectionTarget{calendar: calendar}, nil
 }
 
-func resolveTask(c *echo.Context, _ *user.User) (target, error) {
+func resolveTask(c *echo.Context, u *user.User) (taskTarget, error) {
 	// /dav/projects//<uid>.ics routes here too, with an empty project param.
-	calendar, err := loadCalendar(c.Param("project"))
+	collection, err := resolveCollection(c, u)
 	if err != nil {
-		return nil, err
+		return taskTarget{}, err
 	}
 
 	// Whether c.Param("task") arrives decoded depends on router config and on which
@@ -120,11 +118,11 @@ func resolveTask(c *echo.Context, _ *user.User) (target, error) {
 	seg := esc[strings.LastIndex(esc, "/")+1:]
 	uid, err := url.PathUnescape(strings.TrimSuffix(seg, ".ics"))
 	if err != nil || uid == "" {
-		return nil, errNotFound
+		return taskTarget{}, errNotFound
 	}
 
 	return taskTarget{
-		collection: collectionTarget{calendar: calendar},
+		collection: collection,
 		uid:        uid,
 	}, nil
 }

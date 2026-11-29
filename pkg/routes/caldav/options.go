@@ -27,15 +27,18 @@ import (
 )
 
 const (
-	davCompliance  = "1, 3, calendar-access"
-	allowReadWrite = "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, REPORT"
-	allowReadOnly  = "GET, HEAD, OPTIONS, PROPFIND, REPORT"
+	davCompliance = "1, 3, calendar-access"
 	// Entry, principal and home set hold no calendar data to report on.
-	allowEntry   = "GET, HEAD, OPTIONS, PROPFIND"
-	allowHomeSet = "OPTIONS, PROPFIND"
+	allowEntry    = "GET, HEAD, OPTIONS, PROPFIND"
+	allowHomeSet  = "OPTIONS, PROPFIND"
+	allowReadOnly = "GET, HEAD, OPTIONS, PROPFIND, REPORT"
+	// DELETE of a collection is refused; PROPPATCH only where calendar-color can be set.
+	allowCollectionReadWrite = "GET, HEAD, PUT, OPTIONS, PROPFIND, REPORT"
+	allowCollectionWithColor = "GET, HEAD, PUT, OPTIONS, PROPFIND, PROPPATCH, REPORT"
+	allowTaskReadWrite       = "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, REPORT"
 )
 
-func serveOptions(c *echo.Context, u *user.User, t target) error {
+func serveOptions[T target](c *echo.Context, u *user.User, t T) error {
 	allow, err := allowed(u, t)
 	if err != nil {
 		return writeError(c, err)
@@ -46,6 +49,15 @@ func serveOptions(c *echo.Context, u *user.User, t target) error {
 	return c.NoContent(http.StatusOK)
 }
 
+func methodNotAllowed[T target](c *echo.Context, u *user.User, t T) error {
+	allow, err := allowed(u, t)
+	if err != nil {
+		return writeError(c, err)
+	}
+	c.Response().Header().Set("Allow", allow)
+	return c.NoContent(http.StatusMethodNotAllowed)
+}
+
 func allowed(u *user.User, t target) (string, error) {
 	switch t := t.(type) {
 	case entryTarget, principalTarget:
@@ -53,29 +65,25 @@ func allowed(u *user.User, t target) (string, error) {
 	case homeSetTarget:
 		return allowHomeSet, nil
 	case collectionTarget:
-		return calendarAllow(u, t.calendar)
+		access, err := caldavpkg.GetAccess(t.calendar, u)
+		switch {
+		case err != nil:
+			return "", err
+		case access.WriteObjects && access.SetColor:
+			return allowCollectionWithColor, nil
+		case access.WriteObjects:
+			return allowCollectionReadWrite, nil
+		}
+		return allowReadOnly, nil
 	case taskTarget:
-		return calendarAllow(u, t.collection.calendar)
+		access, err := caldavpkg.GetAccess(t.collection.calendar, u)
+		switch {
+		case err != nil:
+			return "", err
+		case access.WriteObjects:
+			return allowTaskReadWrite, nil
+		}
+		return allowReadOnly, nil
 	}
 	return "", fmt.Errorf("unhandled caldav target %T", t)
-}
-
-func calendarAllow(u *user.User, calendar caldavpkg.Calendar) (string, error) {
-	access, err := caldavpkg.GetAccess(calendar, u)
-	if err != nil {
-		return "", err
-	}
-	if access.WriteObjects {
-		return allowReadWrite, nil
-	}
-	return allowReadOnly, nil
-}
-
-func methodNotAllowed(c *echo.Context, u *user.User, t target) error {
-	allow, err := allowed(u, t)
-	if err != nil {
-		return writeError(c, err)
-	}
-	c.Response().Header().Set("Allow", allow)
-	return c.NoContent(http.StatusMethodNotAllowed)
 }

@@ -38,8 +38,7 @@ import (
 func TestCaldav(t *testing.T) {
 	t.Run("Delivers VTODO for project", func(t *testing.T) {
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.ProjectHandler, &testuser15, ``, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "36"})
 		assert.Contains(t, rec.Body.String(), "BEGIN:VCALENDAR")
 		assert.Contains(t, rec.Body.String(), "PRODID:-//Vikunja Todo App//EN")
 		assert.Contains(t, rec.Body.String(), "X-WR-CALNAME:Project 36 for Caldav tests")
@@ -49,8 +48,7 @@ func TestCaldav(t *testing.T) {
 	})
 	t.Run("Returns 404 for non-integer project param", func(t *testing.T) {
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.ProjectHandler, &testuser15, ``, nil, map[string]string{"project": "E6948AA3-86CC-40A1-874D-3B0A02FAA781"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "E6948AA3-86CC-40A1-874D-3B0A02FAA781"})
 		assert.Equal(t, http.StatusNotFound, rec.Result().StatusCode)
 	})
 	t.Run("Import VTODO", func(t *testing.T) {
@@ -74,14 +72,12 @@ END:VTODO
 END:VCALENDAR`
 
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 	})
 	t.Run("Export VTODO", func(t *testing.T) {
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		assert.Contains(t, rec.Body.String(), "BEGIN:VCALENDAR")
 		assert.Contains(t, rec.Body.String(), "SUMMARY:Title Caldav Test")
 		assert.Contains(t, rec.Body.String(), "DESCRIPTION:Description Caldav Test")
@@ -96,11 +92,7 @@ END:VCALENDAR`
 	t.Run("Cross-user task read by UID is rejected", func(t *testing.T) {
 		e, _ := setupTestEnv()
 		// testuser6 has no access to project 36, where uid-caldav-test lives.
-		rec, err := newCaldavTestRequestWithUser(
-			t, e, http.MethodGet, caldav.TaskHandler, &testuser6, ``, nil,
-			map[string]string{"project": "36", "task": "uid-caldav-test"},
-		)
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser6, ``, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		assert.NotContains(t, rec.Body.String(), "Title Caldav Test")
 		assert.NotContains(t, rec.Body.String(), "Description Caldav Test")
 		assert.Equal(t, http.StatusNotFound, rec.Result().StatusCode)
@@ -108,11 +100,7 @@ END:VCALENDAR`
 	t.Run("Wrong project in URL for existing task is rejected", func(t *testing.T) {
 		e, _ := setupTestEnv()
 		// testuser15 owns both project 36 (where uid-caldav-test lives) and project 38.
-		rec, err := newCaldavTestRequestWithUser(
-			t, e, http.MethodGet, caldav.TaskHandler, &testuser15, ``, nil,
-			map[string]string{"project": "38", "task": "uid-caldav-test"},
-		)
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "38", "task": "uid-caldav-test"})
 		assert.NotContains(t, rec.Body.String(), "Title Caldav Test")
 		assert.Equal(t, http.StatusNotFound, rec.Result().StatusCode)
 	})
@@ -129,8 +117,7 @@ END:VCALENDAR`
 	<D:href>/dav/projects/38/uid-caldav-test.ics</D:href>
 </C:calendar-multiget>`
 
-		rec, err := newCaldavTestRequestWithUser(t, e, "REPORT", caldav.ProjectHandler, &testuser15, reportBody, nil, map[string]string{"project": "38"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, reportBody, map[string]string{"project": "38"})
 		assert.NotContains(t, rec.Body.String(), "Title Caldav Test")
 		assert.NotContains(t, rec.Body.String(), "Description Caldav Test")
 	})
@@ -147,8 +134,7 @@ END:VCALENDAR`
 </C:calendar-multiget>`
 
 		// testuser6 cannot access project 36 where uid-caldav-test lives.
-		rec, err := newCaldavTestRequestWithUser(t, e, "REPORT", caldav.ProjectHandler, &testuser6, reportBody, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "REPORT", &testuser6, reportBody, map[string]string{"project": "36"})
 		assert.NotContains(t, rec.Body.String(), "Title Caldav Test")
 		assert.NotContains(t, rec.Body.String(), "Description Caldav Test")
 	})
@@ -158,30 +144,14 @@ func TestCaldavDiscovery(t *testing.T) {
 	t.Run("Principal without trailing slash still works", func(t *testing.T) {
 		e, _ := setupTestEnv()
 
-		c, rec := createRequest(e, "PROPFIND", ``, nil, nil)
-		c.Request().URL.Path = caldav.PrincipalBasePath + "/user15"
-		c.Request().RequestURI = caldav.PrincipalBasePath + "/user15"
-
-		result, _ := caldav.BasicAuth(c, testuser15.Username, "12345678")
-		require.True(t, result)
-
-		err := caldav.PrincipalHandler(c)
-		require.NoError(t, err)
+		rec := serveCaldav(e, "PROPFIND", &testuser15, caldav.PrincipalBasePath+"/user15", ``, nil)
 		assert.Equal(t, 207, rec.Result().StatusCode)
 	})
 
 	t.Run("Deeper sub-path under own principal 404s", func(t *testing.T) {
 		e, _ := setupTestEnv()
 
-		c, rec := createRequest(e, "PROPFIND", ``, nil, nil)
-		c.Request().URL.Path = caldav.PrincipalBasePath + "/user15/anything/else"
-		c.Request().RequestURI = caldav.PrincipalBasePath + "/user15/anything/else"
-
-		result, _ := caldav.BasicAuth(c, testuser15.Username, "12345678")
-		require.True(t, result)
-
-		err := caldav.PrincipalHandler(c)
-		require.NoError(t, err)
+		rec := serveCaldav(e, "PROPFIND", &testuser15, caldav.PrincipalBasePath+"/user15/anything/else", ``, nil)
 		assert.Equal(t, http.StatusNotFound, rec.Result().StatusCode)
 	})
 }
@@ -228,22 +198,18 @@ END:VTODO`
 		e, _ := setupTestEnv()
 
 		const parentVTODO = vtodoHeader + vtodoParentTaskStub + vtodoFooter
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentVTODO, nil, map[string]string{"project": "36", "task": "uid_parent_import"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, parentVTODO, map[string]string{"project": "36", "task": "uid_parent_import"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
 		const childVTODO = vtodoHeader + vtodoChildTaskStub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, childVTODO, nil, map[string]string{"project": "36", "task": "uid_child_import"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, childVTODO, map[string]string{"project": "36", "task": "uid_child_import"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
 		const grandChildVTODO = vtodoHeader + vtodoGrandChildTaskStub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, grandChildVTODO, nil, map[string]string{"project": "36", "task": "uid_grand_child_import"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, grandChildVTODO, map[string]string{"project": "36", "task": "uid_grand_child_import"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.ProjectHandler, &testuser15, ``, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "36"})
 		assert.Equal(t, 200, rec.Result().StatusCode)
 
 		assert.Contains(t, rec.Body.String(), "UID:uid_parent_import")
@@ -269,8 +235,7 @@ RELATED-TO;RELTYPE=PARENT:uid_child_import
 END:VTODO`
 
 		const grandChildVTODO = vtodoHeader + vtodoGrandChildTaskStub + vtodoFooter
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, grandChildVTODO, nil, map[string]string{"project": "36", "task": "uid_grand_child_import"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, grandChildVTODO, map[string]string{"project": "36", "task": "uid_grand_child_import"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
 		const vtodoChildTaskStub = `BEGIN:VTODO
@@ -284,8 +249,7 @@ RELATED-TO;RELTYPE=CHILD:uid_grand_child_import
 END:VTODO`
 
 		const childVTODO = vtodoHeader + vtodoChildTaskStub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, childVTODO, nil, map[string]string{"project": "36", "task": "uid_child_import"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, childVTODO, map[string]string{"project": "36", "task": "uid_child_import"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		const vtodoParentTaskStub = `BEGIN:VTODO
@@ -298,12 +262,10 @@ RELATED-TO;RELTYPE=CHILD:uid_child_import
 END:VTODO`
 
 		const parentVTODO = vtodoHeader + vtodoParentTaskStub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentVTODO, nil, map[string]string{"project": "36", "task": "uid_parent_import"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, parentVTODO, map[string]string{"project": "36", "task": "uid_parent_import"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.ProjectHandler, &testuser15, ``, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "36"})
 		assert.Equal(t, 200, rec.Result().StatusCode)
 
 		assert.Contains(t, rec.Body.String(), "UID:uid_parent_import")
@@ -330,8 +292,7 @@ RELATED-TO;RELTYPE=PARENT:uid_parent_no_reltype
 END:VTODO`
 
 		const subtaskVTODO = vtodoHeader + vtodoSubtaskStub + vtodoFooter
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, subtaskVTODO, nil, map[string]string{"project": "36", "task": "uid_child_no_reltype"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, subtaskVTODO, map[string]string{"project": "36", "task": "uid_child_no_reltype"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
 		// Step 2: Parent arrives with NO RELATED-TO at all.
@@ -345,8 +306,7 @@ LAST-MODIFIED:20230301T073337Z
 END:VTODO`
 
 		const parentVTODO = vtodoHeader + vtodoParentStub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentVTODO, nil, map[string]string{"project": "36", "task": "uid_parent_no_reltype"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, parentVTODO, map[string]string{"project": "36", "task": "uid_parent_no_reltype"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		// Step 3: Verify relations at the DB level.
@@ -399,8 +359,7 @@ LAST-MODIFIED:20230301T073337Z
 END:VTODO`
 
 		const parentVTODO = vtodoHeader + vtodoParentStub + vtodoFooter
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentVTODO, nil, map[string]string{"project": "36", "task": "uid_parent_resync"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, parentVTODO, map[string]string{"project": "36", "task": "uid_parent_resync"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
 		// Step 2: Subtask arrives with RELATED-TO;RELTYPE=PARENT.
@@ -414,8 +373,7 @@ RELATED-TO;RELTYPE=PARENT:uid_parent_resync
 END:VTODO`
 
 		const subtaskVTODO = vtodoHeader + vtodoSubtaskStub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, subtaskVTODO, nil, map[string]string{"project": "36", "task": "uid_child_resync"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, subtaskVTODO, map[string]string{"project": "36", "task": "uid_child_resync"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
 		// Step 3: Parent is re-synced (updated) — still no RELATED-TO.
@@ -429,8 +387,7 @@ LAST-MODIFIED:20230302T073337Z
 END:VTODO`
 
 		const parentUpdatedVTODO = vtodoHeader + vtodoParentUpdatedStub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentUpdatedVTODO, nil, map[string]string{"project": "36", "task": "uid_parent_resync"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, parentUpdatedVTODO, map[string]string{"project": "36", "task": "uid_parent_resync"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		// Step 4: Verify relations still intact after parent re-sync.
@@ -479,8 +436,7 @@ RELATED-TO;RELTYPE=PARENT:uid_multi_parent
 END:VTODO`
 
 		const subtask1VTODO = vtodoHeader + vtodoSubtask1Stub + vtodoFooter
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, subtask1VTODO, nil, map[string]string{"project": "36", "task": "uid_multi_child_1"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, subtask1VTODO, map[string]string{"project": "36", "task": "uid_multi_child_1"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
 		// Step 2: Second subtask arrives, parent should exist as DUMMY now.
@@ -494,8 +450,7 @@ RELATED-TO;RELTYPE=PARENT:uid_multi_parent
 END:VTODO`
 
 		const subtask2VTODO = vtodoHeader + vtodoSubtask2Stub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, subtask2VTODO, nil, map[string]string{"project": "36", "task": "uid_multi_child_2"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, subtask2VTODO, map[string]string{"project": "36", "task": "uid_multi_child_2"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
 		// Step 3: Parent arrives with NO RELATED-TO.
@@ -508,8 +463,7 @@ LAST-MODIFIED:20230301T073337Z
 END:VTODO`
 
 		const parentVTODO = vtodoHeader + vtodoParentStub + vtodoFooter
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, parentVTODO, nil, map[string]string{"project": "36", "task": "uid_multi_parent"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, parentVTODO, map[string]string{"project": "36", "task": "uid_multi_parent"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		// Step 4: Verify all relations intact and no DUMMY tasks.
@@ -569,17 +523,14 @@ END:VTODO`
 	t.Run("Delete Subtask", func(t *testing.T) {
 		e, _ := setupTestEnv()
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodDelete, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "36", "task": "uid-caldav-test-child-task"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodDelete, &testuser15, ``, map[string]string{"project": "36", "task": "uid-caldav-test-child-task"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		// uid-caldav-test-child-task-2 lives in project 38 (see fixtures/tasks.yml).
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodDelete, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "38", "task": "uid-caldav-test-child-task-2"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodDelete, &testuser15, ``, map[string]string{"project": "38", "task": "uid-caldav-test-child-task-2"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "36", "task": "uid-caldav-test-parent-task"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "36", "task": "uid-caldav-test-parent-task"})
 		assert.Equal(t, 200, rec.Result().StatusCode)
 
 		assert.NotContains(t, rec.Body.String(), "RELATED-TO;RELTYPE=CHILD:uid-caldav-test-child-task")
@@ -589,12 +540,10 @@ END:VTODO`
 	t.Run("Delete Parent Task", func(t *testing.T) {
 		e, _ := setupTestEnv()
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodDelete, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "36", "task": "uid-caldav-test-parent-task"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodDelete, &testuser15, ``, map[string]string{"project": "36", "task": "uid-caldav-test-parent-task"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "36", "task": "uid-caldav-test-child-task"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "36", "task": "uid-caldav-test-child-task"})
 		assert.Equal(t, 200, rec.Result().StatusCode)
 
 		assert.NotContains(t, rec.Body.String(), "RELATED-TO;RELTYPE=PARENT:uid-caldav-test-parent-task")
@@ -635,22 +584,18 @@ END:VCALENDAR`
 
 		e, _ := setupTestEnv()
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodoParentTask, nil, map[string]string{"project": "36", "task": "uid_parent_import"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodoParentTask, map[string]string{"project": "36", "task": "uid_parent_import"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodoChildTask, nil, map[string]string{"project": "38", "task": "uid_child_import"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodoChildTask, map[string]string{"project": "38", "task": "uid_child_import"})
 		assert.Equal(t, 201, rec.Result().StatusCode)
 
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "36", "task": "uid_parent_import"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "36", "task": "uid_parent_import"})
 		assert.Equal(t, 200, rec.Result().StatusCode)
 		assert.Contains(t, rec.Body.String(), "UID:uid_parent_import")
 		assert.Contains(t, rec.Body.String(), "RELATED-TO;RELTYPE=CHILD:uid_child_import")
 
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "38", "task": "uid_child_import"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "38", "task": "uid_child_import"})
 		assert.Equal(t, 200, rec.Result().StatusCode)
 		assert.Contains(t, rec.Body.String(), "UID:uid_child_import")
 		assert.Contains(t, rec.Body.String(), "RELATED-TO;RELTYPE=PARENT:uid_parent_import")
@@ -659,14 +604,12 @@ END:VCALENDAR`
 	t.Run("Check relationships across lists", func(t *testing.T) {
 		e, _ := setupTestEnv()
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "36", "task": "uid-caldav-test-parent-task-another-list"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "36", "task": "uid-caldav-test-parent-task-another-list"})
 		assert.Equal(t, 200, rec.Result().StatusCode)
 		assert.Contains(t, rec.Body.String(), "UID:uid-caldav-test-parent-task-another-list")
 		assert.Contains(t, rec.Body.String(), "RELATED-TO;RELTYPE=CHILD:uid-caldav-test-child-task-another-list")
 
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodGet, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "38", "task": "uid-caldav-test-child-task-another-list"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodGet, &testuser15, ``, map[string]string{"project": "38", "task": "uid-caldav-test-child-task-another-list"})
 		assert.Equal(t, 200, rec.Result().StatusCode)
 		assert.Contains(t, rec.Body.String(), "UID:uid-caldav-test-child-task-another-list")
 		assert.Contains(t, rec.Body.String(), "RELATED-TO;RELTYPE=PARENT:uid-caldav-test-parent-task-another-list")
@@ -687,9 +630,7 @@ func TestCaldavCollectionProperties(t *testing.T) {
     </D:prop>
 </D:propfind>`
 
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPFIND", caldav.ProjectHandler, &testuser15, propfindBody,
-			nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPFIND", &testuser15, propfindBody, map[string]string{"project": "36"})
 		assert.Equal(t, 207, rec.Result().StatusCode)
 
 		responseBody := rec.Body.String()
@@ -712,8 +653,7 @@ func TestCaldavCollectionProperties(t *testing.T) {
 		}
 
 		var multistatus Multistatus
-		err = xml.Unmarshal([]byte(responseBody), &multistatus)
-		require.NoError(t, err)
+		require.NoError(t, xml.Unmarshal([]byte(responseBody), &multistatus))
 
 		require.NotEmpty(t, multistatus.Responses, "Should have at least one response")
 
@@ -752,14 +692,10 @@ func TestCaldavCollectionProperties(t *testing.T) {
     </D:prop>
 </D:propfind>`
 
-		rec1, err := newCaldavTestRequestWithUser(t, e, "PROPFIND", caldav.ProjectHandler, &testuser15, propfindBody,
-			nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec1 := newCaldavTestRequestWithUser(t, e, "PROPFIND", &testuser15, propfindBody, map[string]string{"project": "36"})
 		assert.Equal(t, 207, rec1.Result().StatusCode)
 
-		rec2, err := newCaldavTestRequestWithUser(t, e, "PROPFIND", caldav.ProjectHandler, &testuser15, propfindBody,
-			nil, map[string]string{"project": "38"})
-		require.NoError(t, err)
+		rec2 := newCaldavTestRequestWithUser(t, e, "PROPFIND", &testuser15, propfindBody, map[string]string{"project": "38"})
 		assert.Equal(t, 207, rec2.Result().StatusCode)
 
 		type Propstat struct {
@@ -777,10 +713,8 @@ func TestCaldavCollectionProperties(t *testing.T) {
 		}
 
 		var ms1, ms2 Multistatus
-		err = xml.Unmarshal(rec1.Body.Bytes(), &ms1)
-		require.NoError(t, err)
-		err = xml.Unmarshal(rec2.Body.Bytes(), &ms2)
-		require.NoError(t, err)
+		require.NoError(t, xml.Unmarshal(rec1.Body.Bytes(), &ms1))
+		require.NoError(t, xml.Unmarshal(rec2.Body.Bytes(), &ms2))
 
 		require.NotEmpty(t, ms1.Responses)
 		require.NotEmpty(t, ms2.Responses)
@@ -821,8 +755,7 @@ func TestCaldavProjectReport(t *testing.T) {
     </C:filter>
 </C:calendar-query>`
 
-		rec, err := newCaldavTestRequestWithUser(t, e, "REPORT", caldav.ProjectHandler, &testuser15, reportBody, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, reportBody, map[string]string{"project": "36"})
 		assert.Equal(t, 207, rec.Result().StatusCode) // Multi-Status response
 
 		responseBody := rec.Body.String()
@@ -846,8 +779,7 @@ func TestCaldavProjectReport(t *testing.T) {
 		}
 
 		var multistatus Multistatus
-		err = xml.Unmarshal([]byte(responseBody), &multistatus)
-		require.NoError(t, err)
+		require.NoError(t, xml.Unmarshal([]byte(responseBody), &multistatus))
 
 		assert.Len(t, multistatus.Response, 5, "Should have all tasks from the project")
 
@@ -970,15 +902,7 @@ func TestCaldavSync(t *testing.T) {
 <D:propfind xmlns:D="DAV:" xmlns:CS="http://calendarserver.org/ns/">
     <D:prop><CS:getctag/></D:prop>
 </D:propfind>`
-		c, rec := createRequest(e, "PROPFIND", propfindBody, nil, nil)
-		c.Request().Header.Set(echo.HeaderContentType, echo.MIMETextXML)
-		c.Request().Header.Set("Depth", "1")
-		c.Request().URL.Path = caldav.ProjectBasePath + "/"
-		c.Request().RequestURI = caldav.ProjectBasePath + "/"
-		result, err := caldav.BasicAuth(c, testuser15.Username, "12345678")
-		require.NoError(t, err)
-		require.True(t, result)
-		require.NoError(t, caldav.ProjectHandler(c))
+		rec := serveCaldav(e, "PROPFIND", &testuser15, caldav.ProjectBasePath+"/", propfindBody, map[string]string{"Depth": "1"})
 		require.Equal(t, 207, rec.Result().StatusCode)
 
 		type Propstat struct {
@@ -1028,11 +952,7 @@ LAST-MODIFIED:20230301T073337Z
 STATUS:NEEDS-ACTION
 END:VTODO
 END:VCALENDAR`
-		rec2, err := newCaldavTestRequestWithUser(
-			t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo,
-			nil, map[string]string{"project": "36", "task": "uid-ctag-sync-test"},
-		)
-		require.NoError(t, err)
+		rec2 := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid-ctag-sync-test"})
 		assert.Equal(t, http.StatusCreated, rec2.Result().StatusCode)
 
 		ctag2 := getCtag(t, e, "36")
@@ -1083,8 +1003,7 @@ func TestCaldavProppatch(t *testing.T) {
 
 	t.Run("Set properties on a collection returns 207 with a propstat per property", func(t *testing.T) {
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.ProjectHandler, &testuser15, setBody, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, setBody, map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusMultiStatus, rec.Result().StatusCode)
 
 		body := rec.Body.String()
@@ -1110,8 +1029,7 @@ func TestCaldavProppatch(t *testing.T) {
 		</D:prop>
 	</D:remove>
 </D:propertyupdate>`
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.ProjectHandler, &testuser15, removeBody, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, removeBody, map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusMultiStatus, rec.Result().StatusCode)
 
 		var ms multistatus
@@ -1123,8 +1041,7 @@ func TestCaldavProppatch(t *testing.T) {
 
 	t.Run("Malformed XML body returns 400", func(t *testing.T) {
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.ProjectHandler, &testuser15, `this is not xml`, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, `this is not xml`, map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusBadRequest, rec.Result().StatusCode)
 	})
 
@@ -1132,8 +1049,7 @@ func TestCaldavProppatch(t *testing.T) {
 		e, _ := setupTestEnv()
 		const dupBody = `<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><D:displayname>a</D:displayname></D:prop></D:set>` +
 			`<D:remove><D:prop><D:displayname/><D:displayname/></D:prop></D:remove></D:propertyupdate>`
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.ProjectHandler, &testuser15, dupBody, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, dupBody, map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusMultiStatus, rec.Result().StatusCode)
 
 		var ms multistatus
@@ -1149,31 +1065,27 @@ func TestCaldavProppatch(t *testing.T) {
 			fmt.Fprintf(&props, "<x:p%d/>", i)
 		}
 		body := `<D:propertyupdate xmlns:D="DAV:" xmlns:x="urn:x"><D:set><D:prop>` + props.String() + `</D:prop></D:set></D:propertyupdate>`
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.ProjectHandler, &testuser15, body, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, body, map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Result().StatusCode)
 	})
 
 	t.Run("Overlong property namespace returns 400", func(t *testing.T) {
 		e, _ := setupTestEnv()
 		body := `<D:propertyupdate xmlns:D="DAV:" xmlns:x="` + strings.Repeat("x", 257) + `"><D:set><D:prop><x:a/></D:prop></D:set></D:propertyupdate>`
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.ProjectHandler, &testuser15, body, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, body, map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusBadRequest, rec.Result().StatusCode)
 	})
 
 	t.Run("Oversized body returns 413", func(t *testing.T) {
 		e, _ := setupTestEnv()
 		body := `<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><D:displayname>` + strings.Repeat("a", 64*1024) + `</D:displayname></D:prop></D:set></D:propertyupdate>`
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.ProjectHandler, &testuser15, body, nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, body, map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Result().StatusCode)
 	})
 
 	t.Run("PROPPATCH on a task resource returns 207 with a 403 propstat", func(t *testing.T) {
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.TaskHandler, &testuser15, setBody, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, setBody, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		assert.Equal(t, http.StatusMultiStatus, rec.Result().StatusCode)
 
 		var ms multistatus
@@ -1184,8 +1096,7 @@ func TestCaldavProppatch(t *testing.T) {
 
 	t.Run("PROPPATCH on a task resource for a nonexistent project returns 404", func(t *testing.T) {
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, "PROPPATCH", caldav.TaskHandler, &testuser15, setBody, nil, map[string]string{"project": "999999", "task": "uid-caldav-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "PROPPATCH", &testuser15, setBody, map[string]string{"project": "999999", "task": "uid-caldav-test"})
 		assert.Equal(t, http.StatusNotFound, rec.Result().StatusCode)
 	})
 }
@@ -1214,8 +1125,7 @@ func TestCaldavSyncCollection(t *testing.T) {
 	doSyncReport := func(t *testing.T, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		e, _ := setupTestEnv()
-		rec, err := newCaldavTestRequestWithUser(t, e, "REPORT", caldav.ProjectHandler, &testuser15, syncReport(token), nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, syncReport(token), map[string]string{"project": "36"})
 		return rec
 	}
 
@@ -1242,13 +1152,11 @@ SUMMARY:Sync delta test task
 STATUS:NEEDS-ACTION
 END:VTODO
 END:VCALENDAR`
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-sync-delta-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid-sync-delta-test"})
 		require.Equal(t, http.StatusCreated, rec.Result().StatusCode)
 
 		recentToken := fmt.Sprintf(`data:,"36-%d"`, time.Now().Add(-time.Hour).Unix())
-		rec, err = newCaldavTestRequestWithUser(t, e, "REPORT", caldav.ProjectHandler, &testuser15, syncReport(recentToken), nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, syncReport(recentToken), map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusMultiStatus, rec.Result().StatusCode)
 		body := rec.Body.String()
 		assert.Contains(t, body, "uid-sync-delta-test")
@@ -1302,14 +1210,12 @@ END:VCALENDAR`
 		e, _ := setupTestEnv()
 
 		// CalDAV DELETE soft-deletes the task; the delta must report it as a 404.
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodDelete, caldav.TaskHandler, &testuser15, ``, nil, map[string]string{"project": "36", "task": "uid-caldav-test-parent-task"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodDelete, &testuser15, ``, map[string]string{"project": "36", "task": "uid-caldav-test-parent-task"})
 		require.Equal(t, http.StatusNoContent, rec.Result().StatusCode)
 
 		// Use a token from before the deletion
 		oldToken := fmt.Sprintf(`data:,"36-%d"`, time.Now().Add(-time.Hour).Unix())
-		rec, err = newCaldavTestRequestWithUser(t, e, "REPORT", caldav.ProjectHandler, &testuser15, syncReport(oldToken), nil, map[string]string{"project": "36"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, syncReport(oldToken), map[string]string{"project": "36"})
 		assert.Equal(t, http.StatusMultiStatus, rec.Result().StatusCode)
 		body := rec.Body.String()
 		assert.Contains(t, body, "uid-caldav-test-parent-task.ics")
@@ -1342,13 +1248,9 @@ func TestCaldavSyncCollectionAfterPurge(t *testing.T) {
 		t.Helper()
 		body := `<D:sync-collection xmlns:D="DAV:"><D:sync-token>` + token +
 			`</D:sync-token><D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop></D:sync-collection>`
-		rec, err := newCaldavTestRequestWithUser(
-			t, e, "REPORT", caldav.ProjectHandler, &testuser15, body, nil,
-			map[string]string{
+		rec := newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, body, map[string]string{
 				"project": "36",
-			},
-		)
-		require.NoError(t, err)
+			})
 		return rec
 	}
 	fullSync := func(t *testing.T, e *echo.Echo) string {
@@ -1446,8 +1348,7 @@ DUE:20230305T150000Z
 STATUS:COMPLETED
 END:VTODO` + vtodoFooter
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		assert.Equal(t, 204, rec.Result().StatusCode)
 
 		task := getTask(t, "uid-caldav-test")
@@ -1470,8 +1371,7 @@ DTSTART:20230301T090000Z
 DTEND:20230301T170000Z
 END:VTODO` + vtodoFooter
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-dtend-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid-caldav-dtend-test"})
 		require.Equal(t, 201, rec.Result().StatusCode)
 
 		task := getTask(t, "uid-caldav-dtend-test")
@@ -1479,8 +1379,7 @@ END:VTODO` + vtodoFooter
 		assert.True(t, task.EndDate.Equal(time.Date(2023, 3, 1, 17, 0, 0, 0, time.UTC)), "got %s", task.EndDate)
 
 		// Re-PUT the exact same VTODO, as a client echoing the resource back on update.
-		rec, err = newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-dtend-test"})
-		require.NoError(t, err)
+		rec = newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid-caldav-dtend-test"})
 		require.Equal(t, 204, rec.Result().StatusCode)
 
 		task = getTask(t, "uid-caldav-dtend-test")
@@ -1499,8 +1398,7 @@ DTSTART:20230301T090000Z
 DURATION:PT120H0M0S
 END:VTODO` + vtodoFooter
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-duration-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid-caldav-duration-test"})
 		require.Equal(t, 201, rec.Result().StatusCode)
 
 		task := getTask(t, "uid-caldav-duration-test")
@@ -1528,8 +1426,7 @@ DUE:20230301T150000Z
 STATUS:COMPLETED
 END:VTODO` + vtodoFooter
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		require.Equal(t, 204, rec.Result().StatusCode)
 
 		after := getTask(t, "uid-caldav-test")
@@ -1558,8 +1455,7 @@ SUMMARY:Title Caldav Test
 STATUS:COMPLETED
 END:VTODO` + vtodoFooter
 
-		rec, err := newCaldavTestRequestWithUser(t, e, http.MethodPut, caldav.TaskHandler, &testuser15, vtodo, nil, map[string]string{"project": "36", "task": "uid-caldav-test"})
-		require.NoError(t, err)
+		rec := newCaldavTestRequestWithUser(t, e, http.MethodPut, &testuser15, vtodo, map[string]string{"project": "36", "task": "uid-caldav-test"})
 		require.Equal(t, 204, rec.Result().StatusCode)
 
 		after := getTask(t, "uid-caldav-test")

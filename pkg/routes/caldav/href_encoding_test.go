@@ -69,10 +69,14 @@ func newTaskRouter(unescapePathParamValues bool) *echo.Echo {
 	e := echo.NewWithConfig(echo.Config{
 		Router: echo.NewRouter(echo.RouterConfig{UnescapePathParamValues: unescapePathParamValues}),
 	})
-	e.Any("/dav/projects/:project/:task", func(c *echo.Context) error {
-		c.Set("userBasicAuth", caldavFilterUser)
-		return TaskHandler(c)
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			c.Set("userBasicAuth", caldavFilterUser)
+			return next(c)
+		}
 	})
+	e.GET("/dav/projects/:project/:task", TaskGet)
+	e.Add("PROPFIND", "/dav/projects/:project/:task", TaskPropfind)
 	return e
 }
 
@@ -170,7 +174,7 @@ type multigetResponse struct {
 
 func multigetResponses(t *testing.T, href string) []multigetResponse {
 	t.Helper()
-	rec, err := callCaldavHandler(t, ProjectHandler, caldavFilterUser, "REPORT", projectPath(caldavHrefProjectID),
+	rec, err := callCaldavHandler(t, CollectionReport, caldavFilterUser, "REPORT", projectPath(caldavHrefProjectID),
 		multiget([]string{`<C:calendar-data/>`}, href), projectParams(caldavHrefProjectID))
 	requireHTTPStatus(t, http.StatusMultiStatus, rec, err)
 	var ms struct {

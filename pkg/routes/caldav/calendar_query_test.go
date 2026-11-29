@@ -47,7 +47,7 @@ func calendarQuery(t *testing.T, filter string) string {
 	c.Set("userBasicAuth", caldavFilterUser)
 	c.SetPathValues(echo.PathValues{{Name: "project", Value: strconv.FormatInt(projectID, 10)}})
 
-	require.NoError(t, ProjectHandler(c))
+	require.NoError(t, CollectionReport(c))
 	require.Equal(t, http.StatusMultiStatus, rec.Code, rec.Body.String())
 	return rec.Body.String()
 }

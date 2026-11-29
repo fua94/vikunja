@@ -63,20 +63,20 @@ func propfind(handler func(*echo.Context) error, u *user.User, path string, para
 }
 
 func projectPropfind(u *user.User, projectID int64) (string, error) {
-	return propfind(ProjectHandler, u, projectPath(projectID), echo.PathValues{
+	return propfind(CollectionPropfind, u, projectPath(projectID), echo.PathValues{
 		{Name: "project", Value: strconv.FormatInt(projectID, 10)},
 	})
 }
 
 func taskPropfind(u *user.User, projectID int64, taskUID string) (string, error) {
-	return propfind(TaskHandler, u, projectPath(projectID)+taskUID+".ics", echo.PathValues{
+	return propfind(TaskPropfind, u, projectPath(projectID)+taskUID+".ics", echo.PathValues{
 		{Name: "project", Value: strconv.FormatInt(projectID, 10)},
 		{Name: "task", Value: taskUID + ".ics"},
 	})
 }
 
 func principalPropfind(u *user.User) (string, error) {
-	return propfind(PrincipalHandler, u, principalPathForUser(u.Username), nil)
+	return propfind(PrincipalPropfind, u, principalPathForUser(u.Username), nil)
 }
 
 func principalHref(username string) string {

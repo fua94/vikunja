@@ -90,11 +90,13 @@ func TestDiscoveryCalendarHome(t *testing.T) {
 }
 
 const (
-	davComplianceHeader = "1, 3, calendar-access"
-	allowReadWrite      = "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, REPORT"
-	allowReadOnly       = "GET, HEAD, OPTIONS, PROPFIND, REPORT"
-	allowEntry          = "GET, HEAD, OPTIONS, PROPFIND"
-	allowHomeSet        = "OPTIONS, PROPFIND"
+	davComplianceHeader      = "1, 3, calendar-access"
+	allowReadWrite           = "GET, HEAD, PUT, DELETE, OPTIONS, PROPFIND, REPORT"
+	allowCollectionReadWrite = "GET, HEAD, PUT, OPTIONS, PROPFIND, REPORT"
+	allowCollectionWithColor = "GET, HEAD, PUT, OPTIONS, PROPFIND, PROPPATCH, REPORT"
+	allowReadOnly            = "GET, HEAD, OPTIONS, PROPFIND, REPORT"
+	allowEntry               = "GET, HEAD, OPTIONS, PROPFIND"
+	allowHomeSet             = "OPTIONS, PROPFIND"
 )
 
 func TestOPTIONS(t *testing.T) {
@@ -132,7 +134,13 @@ func TestOPTIONS(t *testing.T) {
 			name:   "own project",
 			path:   "/dav/projects/36",
 			status: http.StatusOK,
-			allow:  allowReadWrite,
+			allow:  allowCollectionWithColor,
+		},
+		{
+			name:   "favorites",
+			path:   "/dav/projects/-1",
+			status: http.StatusOK,
+			allow:  allowCollectionReadWrite,
 		},
 		{
 			name:   "task in own project",

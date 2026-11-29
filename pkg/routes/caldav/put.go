@@ -28,55 +28,53 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-func servePut(c *echo.Context, u *user.User, t target) error {
-	var calendar caldavpkg.Calendar
-	switch t := t.(type) {
-	case entryTarget, principalTarget, homeSetTarget:
-		return methodNotAllowed(c, u, t)
-	case collectionTarget:
-		calendar = t.calendar
-	case taskTarget:
-		calendar = t.collection.calendar
-	default:
-		return writeError(c, fmt.Errorf("unhandled caldav target %T", t))
-	}
-
-	raw, err := readBody(c, u, t, caldavpkg.MaxVCalendarSize)
+func putTask(c *echo.Context, u *user.User, t taskTarget) error {
+	body, err := readCalendarBody(c, u, t)
 	if err != nil {
 		return writeError(c, err)
 	}
-	body := string(raw)
-	if err := caldavpkg.CheckVCalendarLimits(body); err != nil {
+	parsed, err := caldavpkg.ParseTaskFromVTODO(body)
+	if err != nil {
+		// Pinned: anything but a VTODO is refused with 403.
+		return writeError(c, fmt.Errorf("%w: %w", errForbidden, err))
+	}
+	result, err := caldavpkg.PutObject(c.Request().Context(), t.collection.calendar, u, t.uid, parsed, preconditionsOf(c.Request().Header))
+	if err != nil {
 		return writeError(c, err)
 	}
+	return writePutResult(c, result)
+}
 
-	var result caldavpkg.PutResult
-	conditions := preconditionsOf(c.Request().Header)
-	if t, isTask := t.(taskTarget); isTask {
-		parsed, err := caldavpkg.ParseTaskFromVTODO(body)
-		if err != nil {
-			// Pinned: caldav-go refused anything but a VTODO with 403.
-			return writeError(c, fmt.Errorf("%w: %w", errForbidden, err))
-		}
-		result, err = caldavpkg.PutObject(c.Request().Context(), calendar, u, t.uid, parsed, conditions)
-		if err != nil {
-			return writeError(c, err)
-		}
-	} else {
-		// Deliberate legacy support: the body's UID names the object.
-		if !strings.HasPrefix(body, "BEGIN:VCALENDAR") {
-			return c.NoContent(http.StatusPreconditionFailed)
-		}
-		parsed, err := caldavpkg.ParseTaskFromVTODO(body)
-		if err != nil {
-			return writeError(c, models.ErrInvalidData{Message: "Invalid task"})
-		}
-		result, err = caldavpkg.PutCollectionObject(c.Request().Context(), calendar, u, parsed, conditions)
-		if err != nil {
-			return writeError(c, err)
-		}
+// Deliberate legacy support: the body's UID names the object.
+func putCollection(c *echo.Context, u *user.User, t collectionTarget) error {
+	body, err := readCalendarBody(c, u, t)
+	if err != nil {
+		return writeError(c, err)
 	}
+	if !strings.HasPrefix(body, "BEGIN:VCALENDAR") {
+		return c.NoContent(http.StatusPreconditionFailed)
+	}
+	parsed, err := caldavpkg.ParseTaskFromVTODO(body)
+	if err != nil {
+		return writeError(c, models.ErrInvalidData{Message: "Invalid task"})
+	}
+	result, err := caldavpkg.PutCollectionObject(c.Request().Context(), t.calendar, u, parsed, preconditionsOf(c.Request().Header))
+	if err != nil {
+		return writeError(c, err)
+	}
+	return writePutResult(c, result)
+}
 
+func readCalendarBody(c *echo.Context, u *user.User, t target) (string, error) {
+	raw, err := readBody(c, u, t, caldavpkg.MaxVCalendarSize)
+	if err != nil {
+		return "", err
+	}
+	body := string(raw)
+	return body, caldavpkg.CheckVCalendarLimits(body)
+}
+
+func writePutResult(c *echo.Context, result caldavpkg.PutResult) error {
 	c.Response().Header().Set("ETag", result.ETag)
 	if result.Created {
 		return c.NoContent(http.StatusCreated)

@@ -67,21 +67,21 @@ func TestRequestedProperties(t *testing.T) {
 	}
 
 	t.Run("PROPFIND answers a property listed twice once", func(t *testing.T) {
-		sameAnswer(t, ProjectHandler, "PROPFIND", projectPath(36),
+		sameAnswer(t, CollectionPropfind, "PROPFIND", projectPath(36),
 			propfindWithProps(`<D:getetag/>`, `<C:calendar-data/>`, `<C:calendar-data/>`),
 			propfindWithProps(`<D:getetag/>`, `<C:calendar-data/>`),
 			projectParams(36))
 	})
 
 	t.Run("task PROPFIND answers a property listed twice once", func(t *testing.T) {
-		sameAnswer(t, TaskHandler, "PROPFIND", projectPath(36)+"uid-caldav-test.ics",
+		sameAnswer(t, TaskPropfind, "PROPFIND", projectPath(36)+"uid-caldav-test.ics",
 			propfindWithProps(`<C:calendar-data/>`, `<C:calendar-data/>`),
 			propfindWithProps(`<C:calendar-data/>`),
 			taskParams(36, "uid-caldav-test"))
 	})
 
 	t.Run("REPORT answers a property listed twice once", func(t *testing.T) {
-		sameAnswer(t, ProjectHandler, "REPORT", projectPath(36),
+		sameAnswer(t, CollectionReport, "REPORT", projectPath(36),
 			multigetWithProps(`<C:calendar-data/>`, `<C:calendar-data/>`),
 			multigetWithProps(`<C:calendar-data/>`),
 			projectParams(36))
@@ -90,7 +90,7 @@ func TestRequestedProperties(t *testing.T) {
 	t.Run("REPORT answers an href listed twice once", func(t *testing.T) {
 		href := "/dav/projects/36/uid-caldav-test.ics"
 		props := []string{`<D:getetag/>`, `<C:calendar-data/>`}
-		sameAnswer(t, ProjectHandler, "REPORT", projectPath(36),
+		sameAnswer(t, CollectionReport, "REPORT", projectPath(36),
 			multiget(props, href, href),
 			multiget(props, href),
 			projectParams(36))
@@ -100,7 +100,7 @@ func TestRequestedProperties(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
 		body := multiget([]string{`<D:getetag/>`, `<C:calendar-data/>`}, "/dav/projects/36/uid-caldav-test.ics", "/dav/projects/36/does-not-exist.ics")
-		rec, err := callCaldavHandler(t, ProjectHandler, caldavFilterUser, "REPORT", projectPath(36), body, projectParams(36))
+		rec, err := callCaldavHandler(t, CollectionReport, caldavFilterUser, "REPORT", projectPath(36), body, projectParams(36))
 		requireHTTPStatus(t, http.StatusMultiStatus, rec, err)
 		assert.Equal(t, 1, strings.Count(rec.Body.String(), "BEGIN:VTODO"))
 	})
@@ -108,7 +108,7 @@ func TestRequestedProperties(t *testing.T) {
 	t.Run("PROPFIND with too many properties is rejected", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
-		rec, err := callCaldavHandler(t, PrincipalHandler, caldavFilterUser, "PROPFIND", principalPathForUser(caldavFilterUser.Username), tooManyProps(), nil)
+		rec, err := callCaldavHandler(t, PrincipalPropfind, caldavFilterUser, "PROPFIND", principalPathForUser(caldavFilterUser.Username), tooManyProps(), nil)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
 	})
@@ -117,7 +117,7 @@ func TestRequestedProperties(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
 		body := propfindWithProps(`<D:resourcetype/>`, `<D:displayname/>`, `<D:getetag/>`, `<C:calendar-data/>`, `<D:getcontentlength/>`)
-		rec, err := callCaldavHandler(t, ProjectHandler, caldavFilterUser, "PROPFIND", projectPath(36), body, projectParams(36))
+		rec, err := callCaldavHandler(t, CollectionPropfind, caldavFilterUser, "PROPFIND", projectPath(36), body, projectParams(36))
 		requireHTTPStatus(t, http.StatusMultiStatus, rec, err)
 		assert.Contains(t, rec.Body.String(), "BEGIN:VTODO")
 	})

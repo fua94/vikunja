@@ -36,49 +36,53 @@ func getBasicAuthUserFromContext(c *echo.Context) (*user.User, error) {
 	return u, nil
 }
 
-func EntryHandler(c *echo.Context) error { return handle(c, resolveEntry) }
+// Each handler serves one method on one kind of resource. The router sends the
+// methods a resource lacks to its MethodNotAllowed, so BasicAuth runs for them too.
+var (
+	EntryOptions          = handle(resolveEntry, serveOptions)
+	EntryGet              = handle(resolveEntry, getEmptyCalendar)
+	EntryPropfind         = handle(resolveEntry, servePropfind)
+	EntryMethodNotAllowed = handle(resolveEntry, methodNotAllowed)
 
-func PrincipalHandler(c *echo.Context) error { return handle(c, resolvePrincipal) }
+	PrincipalOptions          = handle(resolvePrincipal, serveOptions)
+	PrincipalGet              = handle(resolvePrincipal, getEmptyCalendar)
+	PrincipalPropfind         = handle(resolvePrincipal, servePropfind)
+	PrincipalMethodNotAllowed = handle(resolvePrincipal, methodNotAllowed)
 
-func ProjectHandler(c *echo.Context) error { return handle(c, resolveProjects) }
+	HomeSetOptions          = handle(resolveHomeSet, serveOptions)
+	HomeSetPropfind         = handle(resolveHomeSet, servePropfind)
+	HomeSetMethodNotAllowed = handle(resolveHomeSet, methodNotAllowed)
 
-func TaskHandler(c *echo.Context) error { return handle(c, resolveTask) }
+	CollectionOptions          = handle(resolveCollection, serveOptions)
+	CollectionGet              = handle(resolveCollection, getCollection)
+	CollectionPut              = handle(resolveCollection, putCollection)
+	CollectionPropfind         = handle(resolveCollection, servePropfind)
+	CollectionPropPatch        = handle(resolveCollection, propPatchCollection)
+	CollectionReport           = handle(resolveCollection, reportCollection)
+	CollectionMethodNotAllowed = handle(resolveCollection, methodNotAllowed)
 
-func handle(c *echo.Context, resolve targetResolver) error {
-	u, err := getBasicAuthUserFromContext(c)
-	if err != nil {
-		return writeError(c, err)
-	}
+	TaskOptions          = handle(resolveTask, serveOptions)
+	TaskGet              = handle(resolveTask, getTask)
+	TaskPut              = handle(resolveTask, putTask)
+	TaskDelete           = handle(resolveTask, deleteTask)
+	TaskPropfind         = handle(resolveTask, servePropfind)
+	TaskPropPatch        = handle(resolveTask, propPatchTask)
+	TaskReport           = handle(resolveTask, reportTask)
+	TaskMethodNotAllowed = handle(resolveTask, methodNotAllowed)
+)
 
-	t, err := resolve(c, u)
-	if err != nil {
-		return writeError(c, err)
-	}
-
-	switch c.Request().Method {
-	case http.MethodOptions:
-		return serveOptions(c, u, t)
-	case http.MethodGet, http.MethodHead:
-		return serveGet(c, u, t)
-	case http.MethodDelete:
-		return serveDelete(c, u, t)
-	case http.MethodPut:
-		return servePut(c, u, t)
-	case "PROPFIND":
-		return servePropfind(c, u, t)
-	case "REPORT":
-		return serveReport(c, u, t)
-	case "PROPPATCH":
-		switch t := t.(type) {
-		case collectionTarget:
-			return propPatchCollection(c, u, t)
-		case taskTarget:
-			return propPatchTask(c, u, t)
+func handle[T target](resolve func(*echo.Context, *user.User) (T, error), serve func(*echo.Context, *user.User, T) error) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		u, err := getBasicAuthUserFromContext(c)
+		if err != nil {
+			return writeError(c, err)
 		}
+		t, err := resolve(c, u)
+		if err != nil {
+			return writeError(c, err)
+		}
+		return serve(c, u, t)
 	}
-
-	// Pinned: what caldav-go answered every method it had no handler for.
-	return c.NoContent(http.StatusNotImplemented)
 }
 
 // readBody decides access before it looks at the body, in a session it closes

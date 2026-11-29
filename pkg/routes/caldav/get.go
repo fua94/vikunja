@@ -17,7 +17,6 @@
 package caldav
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -33,22 +32,13 @@ const (
 	contentTypeTask       = "text/calendar; component=vcalendar"
 )
 
-func serveGet(c *echo.Context, u *user.User, t target) error {
-	switch t := t.(type) {
-	case entryTarget, principalTarget:
-		// Pinned: caldav-go answers these as an empty calendar object.
-		return writeCalendar(c, contentTypeTask, "", time.Time{}, "")
-	case homeSetTarget:
-		return methodNotAllowed(c, u, t)
-	case collectionTarget:
-		return getCollection(c, u, t.calendar)
-	case taskTarget:
-		return getTask(c, u, t)
-	}
-	return writeError(c, fmt.Errorf("unhandled caldav target %T", t))
+// Pinned: the entry and the principal answer an empty calendar object.
+func getEmptyCalendar[T target](c *echo.Context, _ *user.User, _ T) error {
+	return writeCalendar(c, contentTypeTask, "", time.Time{}, "")
 }
 
-func getCollection(c *echo.Context, u *user.User, calendar caldavpkg.Calendar) error {
+func getCollection(c *echo.Context, u *user.User, t collectionTarget) error {
+	calendar := t.calendar
 	info, err := caldavpkg.GetCalendar(calendar, u)
 	if err != nil {
 		return writeError(c, err)

@@ -199,35 +199,32 @@ func (p *reportParser) openFilterElement(t xml.StartElement) error {
 	return nil
 }
 
-func serveReport(c *echo.Context, u *user.User, t target) error {
-	var ms multistatus
-	switch t := t.(type) {
-	case collectionTarget:
-		body, err := readBody(c, u, t, maxReportBodySize)
-		if err != nil {
-			return writeError(c, err)
-		}
-		ms, err = reportOnCalendar(u, t.calendar, string(body))
-		if err != nil {
-			return writeError(c, err)
-		}
-	case taskTarget:
-		// Before the body: a missing object answers 404 whatever the body holds.
-		object, err := objectResource(u, t)
-		if err != nil {
-			return writeError(c, err)
-		}
-		body, err := readBody(c, u, t, maxReportBodySize)
-		if err != nil {
-			return writeError(c, err)
-		}
-		ms, err = reportOnObject(u, object, string(body))
-		if err != nil {
-			return writeError(c, err)
-		}
-	default:
-		// They hold no calendar data, so no report applies to them.
-		return methodNotAllowed(c, u, t)
+func reportCollection(c *echo.Context, u *user.User, t collectionTarget) error {
+	body, err := readBody(c, u, t, maxReportBodySize)
+	if err != nil {
+		return writeError(c, err)
+	}
+	ms, err := reportOnCalendar(u, t.calendar, string(body))
+	if err != nil {
+		return writeError(c, err)
+	}
+	ms.minimal = prefersMinimal(c.Request().Header)
+	return writeMultistatus(c, ms)
+}
+
+func reportTask(c *echo.Context, u *user.User, t taskTarget) error {
+	// Before the body: a missing object answers 404 whatever the body holds.
+	object, err := objectResource(u, t)
+	if err != nil {
+		return writeError(c, err)
+	}
+	body, err := readBody(c, u, t, maxReportBodySize)
+	if err != nil {
+		return writeError(c, err)
+	}
+	ms, err := reportOnObject(u, object, string(body))
+	if err != nil {
+		return writeError(c, err)
 	}
 	ms.minimal = prefersMinimal(c.Request().Header)
 	return writeMultistatus(c, ms)

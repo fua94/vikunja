@@ -150,7 +150,7 @@ func (p *propCollector) request() propfindRequest {
 	return allPropRequest{include: p.include}
 }
 
-func servePropfind(c *echo.Context, u *user.User, t target) error {
+func servePropfind[T target](c *echo.Context, u *user.User, t T) error {
 	body, err := readBody(c, u, t, maxPropRequestBodySize)
 	if err != nil {
 		return writeError(c, err)

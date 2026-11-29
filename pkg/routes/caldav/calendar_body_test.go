@@ -103,7 +103,7 @@ func TestCalendarBodyParsing(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
 		// Project 1 belongs to another user.
-		rec, err := callCaldavHandler(t, ProjectHandler, caldavFilterUser, http.MethodPut, projectPath(1), unparseableCalendar, projectParams(1))
+		rec, err := callCaldavHandler(t, CollectionPut, caldavFilterUser, http.MethodPut, projectPath(1), unparseableCalendar, projectParams(1))
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 	})
@@ -111,7 +111,7 @@ func TestCalendarBodyParsing(t *testing.T) {
 	t.Run("collection PUT with access still creates the task", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
-		rec, err := callCaldavHandler(t, ProjectHandler, caldavFilterUser, http.MethodPut, projectPath(36), calendarWithTask("uid-collection-put", ""), projectParams(36))
+		rec, err := callCaldavHandler(t, CollectionPut, caldavFilterUser, http.MethodPut, projectPath(36), calendarWithTask("uid-collection-put", ""), projectParams(36))
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		assert.True(t, taskWithUIDExists(t, "uid-collection-put"))
@@ -120,7 +120,7 @@ func TestCalendarBodyParsing(t *testing.T) {
 	t.Run("collection PUT with an unparseable body is invalid", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
-		rec, err := callCaldavHandler(t, ProjectHandler, caldavFilterUser, http.MethodPut, projectPath(36), unparseableCalendar, projectParams(36))
+		rec, err := callCaldavHandler(t, CollectionPut, caldavFilterUser, http.MethodPut, projectPath(36), unparseableCalendar, projectParams(36))
 		requireHTTPStatus(t, http.StatusBadRequest, rec, err)
 	})
 
@@ -128,7 +128,7 @@ func TestCalendarBodyParsing(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
 		const uid = "uid-too-many-params"
-		rec, err := callCaldavHandler(t, TaskHandler, caldavFilterUser, http.MethodPut, projectPath(36)+uid+".ics", calendarWithTask(uid, tooManyParameters()), taskParams(36, uid))
+		rec, err := callCaldavHandler(t, TaskPut, caldavFilterUser, http.MethodPut, projectPath(36)+uid+".ics", calendarWithTask(uid, tooManyParameters()), taskParams(36, uid))
 		requireHTTPStatus(t, http.StatusBadRequest, rec, err)
 		assert.False(t, taskWithUIDExists(t, uid))
 	})
@@ -138,7 +138,7 @@ func TestCalendarBodyParsing(t *testing.T) {
 
 		const uid = "uid-too-large"
 		body := calendarWithTask(uid, "DESCRIPTION:"+strings.Repeat("a", caldav2.MaxVCalendarSize)+"\r\n")
-		rec, err := callCaldavHandler(t, TaskHandler, caldavFilterUser, http.MethodPut, projectPath(36)+uid+".ics", body, taskParams(36, uid))
+		rec, err := callCaldavHandler(t, TaskPut, caldavFilterUser, http.MethodPut, projectPath(36)+uid+".ics", body, taskParams(36, uid))
 		requireHTTPStatus(t, http.StatusRequestEntityTooLarge, rec, err)
 		assert.False(t, taskWithUIDExists(t, uid))
 	})
@@ -146,7 +146,7 @@ func TestCalendarBodyParsing(t *testing.T) {
 	t.Run("collection PUT with too many property parameters is rejected", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 
-		rec, err := callCaldavHandler(t, ProjectHandler, caldavFilterUser, http.MethodPut, projectPath(36), calendarWithTask("uid-collection-params", tooManyParameters()), projectParams(36))
+		rec, err := callCaldavHandler(t, CollectionPut, caldavFilterUser, http.MethodPut, projectPath(36), calendarWithTask("uid-collection-params", tooManyParameters()), projectParams(36))
 		requireHTTPStatus(t, http.StatusBadRequest, rec, err)
 		assert.False(t, taskWithUIDExists(t, "uid-collection-params"))
 	})
@@ -165,7 +165,7 @@ func TestRejectedBodiesOnInaccessibleProjects(t *testing.T) {
 	}{
 		{
 			name:    "collection PUT with an oversized body",
-			handler: ProjectHandler,
+			handler: CollectionPut,
 			method:  http.MethodPut,
 			path:    projectPath(1),
 			body:    calendarWithTask(uid, "DESCRIPTION:"+strings.Repeat("a", caldav2.MaxVCalendarSize)+"\r\n"),
@@ -173,7 +173,7 @@ func TestRejectedBodiesOnInaccessibleProjects(t *testing.T) {
 		},
 		{
 			name:    "task PUT with too many property parameters",
-			handler: TaskHandler,
+			handler: TaskPut,
 			method:  http.MethodPut,
 			path:    projectPath(1) + uid + ".ics",
 			body:    calendarWithTask(uid, tooManyParameters()),
