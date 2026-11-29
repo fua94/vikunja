@@ -556,6 +556,34 @@ func TestPropfindDecidesAccessBeforeReadingTheBody(t *testing.T) {
 	}
 }
 
+// Favorites and saved filters belong to the user looking at them, and so do their
+// members: user1 reaches user6's project 6 through both.
+func TestPropfindOwnerOfPseudoCalendars(t *testing.T) {
+	e := setupTestEnv(t)
+	// The fixtures make task 15 one of user1's favorites.
+	filter := savedFilter(t, &testuser1, "project_id = 6")
+	owner := `<?xml version="1.0" encoding="utf-8" ?>
+<D:propfind xmlns:D="DAV:"><D:prop><D:owner/></D:prop></D:propfind>`
+
+	for _, path := range []string{
+		"/dav/projects/-1",
+		filter,
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := caldavRequest(t, e, "PROPFIND", path, owner, map[string]string{
+				"Authorization": basicAuthHeader(testuser1.Username, fixturePassword),
+				"Depth":         "1",
+			})
+			require.Equal(t, 207, rec.Code, "Body:\n%s", rec.Body.String())
+			responses := parseDAVResponses(t, rec)
+			require.Greater(t, len(responses), 1, "the calendar and its members")
+			for _, r := range responses {
+				assert.Equal(t, "/dav/principals/user1/", r.Propstats[200][davName("owner")].canonical(), r.Href)
+			}
+		})
+	}
+}
+
 // Before the in-house PROPFIND the task URL was not looked up and answered as its project.
 func TestPropfindMissingTaskURL(t *testing.T) {
 	e := setupTestEnv(t)
