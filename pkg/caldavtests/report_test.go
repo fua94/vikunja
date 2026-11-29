@@ -298,6 +298,43 @@ func TestReportCalendarQueryFilters(t *testing.T) {
 	}
 }
 
+func TestReportMalformedBody(t *testing.T) {
+	e := setupTestEnv(t)
+
+	for name, tc := range map[string]struct {
+		body   string
+		status int
+	}{
+		"empty": {
+			body:   "",
+			status: http.StatusBadRequest,
+		},
+		"not XML": {
+			body:   "<<<",
+			status: http.StatusBadRequest,
+		},
+		"truncated": {
+			body:   `<C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav">`,
+			status: http.StatusBadRequest,
+		},
+		"calendar-query without a filter": {
+			body: `<C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:">
+  <D:prop><D:getetag/></D:prop>
+</C:calendar-query>`,
+			status: http.StatusBadRequest,
+		},
+		"oversized": {
+			body:   strings.Repeat("a", 1<<20+1),
+			status: http.StatusRequestEntityTooLarge,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := caldavREPORT(t, e, "/dav/projects/36", tc.body)
+			assert.Equal(t, tc.status, rec.Code, "Body:\n%s", rec.Body.String())
+		})
+	}
+}
+
 // The access decision comes before the body: a bad body must not tell an unreadable
 // target from a missing one, and neither of them reads it at all.
 func TestReportDecidesAccessBeforeReadingTheBody(t *testing.T) {
