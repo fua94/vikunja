@@ -321,6 +321,16 @@ func TestCRUDUpdate(t *testing.T) {
 		}
 	})
 
+	t.Run("PUT replacing a task with a VEVENT returns 403", func(t *testing.T) {
+		e := setupTestEnv(t)
+
+		vevent := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:uid-caldav-test\r\nDTSTART:19700101T000000Z\r\nSUMMARY:Non-task event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+		rec := caldavPUT(t, e, taskHref, vevent)
+
+		assert.Equal(t, http.StatusForbidden, rec.Code)
+		assertSummary(t, e, taskHref, "Title Caldav Test")
+	})
+
 	t.Run("PUT update preserves UID", func(t *testing.T) {
 		e := setupTestEnv(t)
 

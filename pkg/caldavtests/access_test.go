@@ -19,10 +19,14 @@ package caldavtests
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+	"time"
 
 	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/license"
 	"code.vikunja.io/api/pkg/models"
+	"code.vikunja.io/api/pkg/user"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
@@ -482,4 +486,134 @@ func archive(t *testing.T, projectID int64) {
 	_, err := s.Where(builder.Eq{"id": projectID}).Cols("is_archived").Update(&models.Project{IsArchived: true})
 	require.NoError(t, err)
 	require.NoError(t, s.Commit())
+}
+
+// A saved filter has no permissions: membership gates, the task's project decides, creating is refused.
+func TestAccessPerMethodSavedFilter(t *testing.T) {
+	putHeaders := map[string]string{"Content-Type": "text/calendar; charset=utf-8"}
+
+	savedFilter := func(t *testing.T, u *user.User, filter string) string {
+		t.Helper()
+		s := db.NewSession()
+		defer s.Close()
+		sf := &models.SavedFilter{
+			Title:   "caldav filter",
+			Filters: &models.TaskCollection{Filter: filter},
+		}
+		require.NoError(t, sf.Create(s, u))
+		require.NoError(t, s.Commit())
+		return "/dav/projects/" + strconv.FormatInt(-sf.ID-1, 10)
+	}
+	const matchingTasks = "due_date > '2023-01-01T00:00:00+00:00'"
+	const matchingNothing = "done = true"
+
+	t.Run("a member", func(t *testing.T) {
+		e := setupTestEnv(t)
+		filter := savedFilter(t, &testuser15, matchingTasks)
+		task := filter + "/uid-caldav-test.ics"
+
+		assert.Equal(t, http.StatusOK, caldavGET(t, e, task).Code)
+		options := caldavOPTIONS(t, e, task)
+		assert.Equal(t, http.StatusOK, options.Code)
+		assert.Equal(t, allowReadWrite, options.Header().Get("Allow"))
+
+		multiget := caldavREPORT(t, e, filter, ReportCalendarMultiget(task))
+		require.Equal(t, http.StatusMultiStatus, multiget.Code)
+		responses := parseDAVResponses(t, multiget)
+		require.Len(t, responses, 1)
+		assert.Equal(t, task, responses[0].Href)
+		assert.Zero(t, responses[0].Status)
+
+		assert.Equal(t, http.StatusNoContent, caldavRequest(t, e, http.MethodPut, task, NewVTodo("uid-caldav-test", "Via filter").Due(time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC)).Build(), putHeaders).Code)
+		db.AssertExists(t, "tasks", map[string]interface{}{
+			"id":         40,
+			"title":      "Via filter",
+			"project_id": 36,
+		}, false)
+		assert.Equal(t, http.StatusForbidden, caldavRequest(t, e, http.MethodPut, filter+"/new-in-filter.ics", NewVTodo("new-in-filter", "New").Build(), putHeaders).Code)
+		db.AssertMissing(t, "tasks", map[string]interface{}{"uid": "new-in-filter"})
+		assert.Equal(t, http.StatusNoContent, caldavDELETE(t, e, task).Code)
+		assert.Equal(t, http.StatusNotFound, caldavGET(t, e, taskHref).Code)
+	})
+
+	t.Run("its members are listed under its own path", func(t *testing.T) {
+		e := setupTestEnv(t)
+		filter := savedFilter(t, &testuser15, matchingTasks)
+
+		rec := caldavPROPFIND(t, e, filter, "1", PropfindResourceProperties)
+		require.Equal(t, http.StatusMultiStatus, rec.Code)
+		hrefs := []string{}
+		for _, r := range parseDAVResponses(t, rec) {
+			hrefs = append(hrefs, r.Href)
+		}
+		assert.ElementsMatch(t, []string{
+			filter,
+			filter + "/uid-caldav-test.ics",
+			filter + "/uid-caldav-test-parent-task.ics",
+			filter + "/uid-caldav-test-parent-task-2.ics",
+			filter + "/uid-caldav-test-child-task.ics",
+			filter + "/uid-caldav-test-child-task-2.ics",
+			filter + "/uid-caldav-test-parent-task-another-list.ics",
+			filter + "/uid-caldav-test-child-task-another-list.ics",
+		}, hrefs)
+	})
+
+	t.Run("a task it does not contain", func(t *testing.T) {
+		e := setupTestEnv(t)
+		filter := savedFilter(t, &testuser15, matchingNothing)
+		task := filter + "/uid-caldav-test.ics"
+
+		assert.Equal(t, http.StatusNotFound, caldavGET(t, e, task).Code)
+		assert.Equal(t, http.StatusNotFound, caldavRequest(t, e, http.MethodPut, task, NewVTodo("uid-caldav-test", "Via filter").Build(), putHeaders).Code)
+		assert.Equal(t, http.StatusNotFound, caldavDELETE(t, e, task).Code)
+		multiget := parseDAVResponses(t, caldavREPORT(t, e, filter, ReportCalendarMultiget(task)))
+		require.Len(t, multiget, 1)
+		assert.Equal(t, http.StatusNotFound, multiget[0].Status)
+		assertSummary(t, e, taskHref, "Title Caldav Test")
+	})
+
+	t.Run("a task in a project its owner cannot read", func(t *testing.T) {
+		e := setupTestEnv(t)
+		filter := savedFilter(t, &testuser1, matchingTasks)
+		user1 := map[string]string{"Authorization": basicAuthHeader(testuser1.Username, fixturePassword)}
+
+		assert.Equal(t, http.StatusOK, caldavRequest(t, e, http.MethodOptions, filter, "", user1).Code)
+		assert.Equal(t, http.StatusNotFound, caldavRequest(t, e, http.MethodGet, filter+"/uid-caldav-test.ics", "", user1).Code)
+	})
+
+	t.Run("a task in an archived project", func(t *testing.T) {
+		e := setupTestEnv(t)
+		filter := savedFilter(t, &testuser15, matchingTasks)
+		archive(t, 36)
+
+		assert.Equal(t, http.StatusNotFound, caldavRequest(t, e, http.MethodPut, filter+"/uid-caldav-test.ics", NewVTodo("uid-caldav-test", "Via filter").Build(), putHeaders).Code)
+		assertSummary(t, e, taskHref, "Title Caldav Test")
+	})
+}
+
+func TestAccessInstanceAdmin(t *testing.T) {
+	e := setupTestEnv(t)
+	license.SetForTests([]license.Feature{license.FeatureAdminPanel})
+	t.Cleanup(license.ResetForTests)
+
+	s := db.NewSession()
+	_, err := s.ID(int64(2)).Cols("is_admin").Update(&user.User{IsAdmin: true})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+	s.Close()
+	admin := map[string]string{"Authorization": basicAuthHeader("user2", fixturePassword)}
+
+	assert.Equal(t, http.StatusOK, caldavRequest(t, e, http.MethodOptions, "/dav/projects/-1", "", admin).Code, "own favorites")
+	assert.Equal(t, http.StatusNotFound, caldavRequest(t, e, http.MethodOptions, "/dav/projects/-2", "", admin).Code, "another user's saved filter")
+}
+
+// Project 21 is not archived itself, but its parent 22 is.
+func TestAccessArchivedParent(t *testing.T) {
+	e := setupTestEnv(t)
+	user1 := map[string]string{"Authorization": basicAuthHeader(testuser1.Username, fixturePassword)}
+
+	rec := caldavPUTWith(t, e, "/dav/projects/21/archived-parent.ics", NewVTodo("archived-parent", "Created").Build(), user1)
+
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	db.AssertMissing(t, "tasks", map[string]interface{}{"uid": "archived-parent"})
 }
