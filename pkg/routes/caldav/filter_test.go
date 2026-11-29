@@ -499,6 +499,21 @@ func TestFilterMatches(t *testing.T) {
 			matches: false,
 		},
 		{
+			name:    "time-range without bounds",
+			filter:  inTodo(`<C:time-range/>`),
+			matches: true,
+		},
+		{
+			name:    "negate-condition other than yes",
+			filter:  inTodo(`<C:prop-filter name="SUMMARY"><C:text-match negate-condition="maybe">milk</C:text-match></C:prop-filter>`),
+			matches: true,
+		},
+		{
+			name:    "prop-filter without a name",
+			filter:  inTodo(`<C:prop-filter/>`),
+			matches: false,
+		},
+		{
 			name:    "every time-range must overlap",
 			filter:  inTodo(`<C:time-range start="20260311T000000Z"/><C:time-range end="20260311T000000Z"/>`),
 			matches: false,
