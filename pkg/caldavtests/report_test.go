@@ -23,10 +23,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/models"
 
 	ics "github.com/arran4/golang-ical"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"xorm.io/builder"
 )
 
 func TestReportCalendarQuery(t *testing.T) {
@@ -395,4 +400,245 @@ func TestReportDecidesAccessBeforeReadingTheBody(t *testing.T) {
 			})
 		}
 	}
+}
+
+const reportFreeBusy = `<?xml version="1.0" encoding="utf-8" ?>
+<C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <C:time-range start="20060104T140000Z" end="20060105T220000Z"/>
+</C:free-busy-query>`
+
+func TestReportTargets(t *testing.T) {
+	e := setupTestEnv(t)
+
+	// They hold no calendar data, so they take no REPORT at all, whatever the body.
+	for _, tc := range []struct {
+		name, path, allow string
+	}{
+		{
+			name:  "entry",
+			path:  "/dav/",
+			allow: allowEntry,
+		},
+		{
+			name:  "principal",
+			path:  user15Principal,
+			allow: allowEntry,
+		},
+		{
+			name:  "well-known",
+			path:  "/.well-known/caldav",
+			allow: allowEntry,
+		},
+		{
+			name:  "home set",
+			path:  "/dav/projects",
+			allow: allowHomeSet,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := caldavREPORT(t, e, tc.path, ReportCalendarQuery)
+			require.Equal(t, http.StatusMethodNotAllowed, rec.Code, "Body:\n%s", rec.Body.String())
+			assert.Equal(t, tc.allow, rec.Header().Get("Allow"))
+		})
+	}
+
+	task := []expectedDAVResponse{{
+		href: taskHref,
+		ok: map[xml.Name]string{
+			davName("getetag"):       anyValue,
+			calName("calendar-data"): anyValue,
+		},
+	}}
+	// The filter and the hrefs are ignored, the task answers for itself.
+	t.Run("task calendar-query", func(t *testing.T) {
+		rec := caldavREPORT(t, e, taskHref, calendarQueryWithTodoFilter(`<C:prop-filter name="SUMMARY"><C:is-not-defined/></C:prop-filter>`))
+		require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+		assertDAVResponses(t, rec, etagOnly(taskHref))
+	})
+	t.Run("task calendar-multiget", func(t *testing.T) {
+		rec := caldavREPORT(t, e, taskHref, ReportCalendarMultiget("/dav/projects/38/uid-caldav-test-child-task-2.ics"))
+		require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+		assertDAVResponses(t, rec, task)
+	})
+	t.Run("task sync-collection", func(t *testing.T) {
+		assertDAVError(t, caldavREPORT(t, e, taskHref, syncCollection("")), http.StatusForbidden, davName("supported-report"))
+	})
+	t.Run("task unknown report", func(t *testing.T) {
+		assertDAVError(t, caldavREPORT(t, e, taskHref, reportFreeBusy), http.StatusForbidden, davName("supported-report"))
+	})
+
+	for name, body := range map[string]string{
+		"calendar-query":    ReportCalendarQuery,
+		"calendar-multiget": ReportCalendarMultiget(taskHref),
+		"sync-collection":   syncCollection(""),
+		"unknown":           reportFreeBusy,
+	} {
+		t.Run("missing task "+name, func(t *testing.T) {
+			rec := caldavREPORT(t, e, "/dav/projects/36/nonexistent-uid.ics", body)
+			assert.Equal(t, http.StatusNotFound, rec.Code, "Body:\n%s", rec.Body.String())
+		})
+	}
+}
+
+// As in a PROPFIND, calendar-data stays explicit-only; sync-collection answers no properties.
+func TestReportAllpropAndPropname(t *testing.T) {
+	propname := func(r expectedDAVResponse) expectedDAVResponse {
+		r = withPrincipalSets(r)
+		for name := range r.ok {
+			r.ok[name] = ""
+		}
+		return r
+	}
+
+	e := setupTestEnv(t)
+	for name, tc := range map[string]struct {
+		selector string
+		expect   func(expectedDAVResponse) expectedDAVResponse
+	}{
+		"allprop": {
+			selector: "<D:allprop/>",
+			expect:   withPrincipalSets,
+		},
+		"propname": {
+			selector: "<D:propname/>",
+			expect:   propname,
+		},
+	} {
+		task := tc.expect(expectTask(taskHref, "Title Caldav Test"))
+		multiget := `<C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">` + tc.selector +
+			`<D:href>` + taskHref + `</D:href></C:calendar-multiget>`
+		query := `<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">` + tc.selector +
+			`<C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter></C:calendar-query>`
+
+		t.Run(name+" multiget", func(t *testing.T) {
+			rec := caldavREPORT(t, e, "/dav/projects/36", multiget)
+			require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+			assertDAVResponses(t, rec, []expectedDAVResponse{task})
+		})
+
+		t.Run(name+" calendar-query", func(t *testing.T) {
+			want := project36Tasks()
+			for i, r := range want {
+				want[i] = tc.expect(r)
+			}
+			rec := caldavREPORT(t, e, "/dav/projects/36", query)
+			require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+			assertDAVResponses(t, rec, want)
+		})
+
+		t.Run(name+" calendar-query on the task", func(t *testing.T) {
+			rec := caldavREPORT(t, e, taskHref, query)
+			require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+			assertDAVResponses(t, rec, []expectedDAVResponse{task})
+		})
+
+		t.Run(name+" sync-collection", func(t *testing.T) {
+			rec := caldavREPORT(t, e, "/dav/projects/36", `<D:sync-collection xmlns:D="DAV:"><D:sync-token/><D:sync-level>1</D:sync-level>`+tc.selector+`</D:sync-collection>`)
+			require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+			var hrefs []string
+			for _, r := range parseDAVResponses(t, rec) {
+				hrefs = append(hrefs, r.Href)
+				assert.Equal(t, map[int]map[xml.Name]xmlNode{200: {}}, r.Propstats, r.Href)
+			}
+			assert.ElementsMatch(t, project36TaskHrefs(), hrefs)
+		})
+	}
+}
+
+func TestReportCalendarQueryTimeRange(t *testing.T) {
+	// The fixture tasks in project 36 are only due, on 2023-03-01 15:00 UTC.
+	e := setupTestEnv(t)
+
+	const (
+		startAndDue = "/dav/projects/36/time-range-start-and-due.ics"
+		startOnly   = "/dav/projects/36/time-range-start-only.ics"
+		repeating   = "/dav/projects/36/time-range-repeating.ics"
+	)
+	rec := caldavPUT(t, e, startAndDue, NewVTodo("time-range-start-and-due", "Start and due").
+		DtStart(time.Date(2031, time.June, 1, 10, 0, 0, 0, time.UTC)).
+		Due(time.Date(2031, time.June, 3, 10, 0, 0, 0, time.UTC)).
+		Build())
+	require.Equal(t, http.StatusCreated, rec.Code, "Body:\n%s", rec.Body.String())
+	rec = caldavPUT(t, e, startOnly, NewVTodo("time-range-start-only", "Start only").
+		DtStart(time.Date(2031, time.June, 10, 10, 0, 0, 0, time.UTC)).
+		Build())
+	require.Equal(t, http.StatusCreated, rec.Code, "Body:\n%s", rec.Body.String())
+	rec = caldavPUT(t, e, repeating, NewVTodo("time-range-repeating", "Repeating").
+		Due(time.Date(2033, time.January, 3, 10, 0, 0, 0, time.UTC)).
+		Build())
+	require.Equal(t, http.StatusCreated, rec.Code, "Body:\n%s", rec.Body.String())
+	// A PUT does not read RRULE.
+	s := db.NewSession()
+	defer s.Close()
+	_, err := s.Where(builder.Eq{"uid": "time-range-repeating"}).
+		Cols("repeat_after").
+		Update(&models.Task{RepeatAfter: 7 * 24 * 3600})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+
+	tests := []struct {
+		name      string
+		timeRange string
+		hrefs     []string
+	}{
+		{
+			name:      "between start and due",
+			timeRange: `start="20310602T000000Z" end="20310602T120000Z"`,
+			hrefs:     []string{startAndDue},
+		},
+		{
+			name:      "around a start",
+			timeRange: `start="20310605T000000Z" end="20310611T000000Z"`,
+			hrefs:     []string{startOnly},
+		},
+		{
+			name:      "after everything but the repeating task",
+			timeRange: `start="20320101T000000Z" end="20320102T000000Z"`,
+		},
+		{
+			// A superset: the series is not expanded, so any range after its first instance matches.
+			name:      "after the first instance of a repeating task",
+			timeRange: `start="20330201T000000Z" end="20330202T000000Z"`,
+			hrefs:     []string{repeating},
+		},
+		{
+			name:      "open start",
+			timeRange: `end="20230302T000000Z"`,
+			hrefs:     project36TaskHrefs(),
+		},
+		{
+			name:      "open end",
+			timeRange: `start="20310604T000000Z"`,
+			hrefs: []string{
+				startOnly,
+				repeating,
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := caldavREPORT(t, e, "/dav/projects/36", calendarQueryWithTodoFilter(`<C:time-range `+tc.timeRange+`/>`))
+
+			require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+			assertDAVResponses(t, rec, etagOnly(tc.hrefs...))
+		})
+	}
+
+	t.Run("a malformed time-range fails the valid-filter precondition", func(t *testing.T) {
+		rec := caldavREPORT(t, e, "/dav/projects/36", calendarQueryWithTodoFilter(`<C:time-range start="2031-06-01"/>`))
+
+		assertDAVError(t, rec, http.StatusForbidden, calName("valid-filter"))
+	})
+}
+
+// Only VCALENDAR > VTODO comp-filters, time-ranges on the VTODO and prop-filters are evaluated.
+func TestReportCalendarQueryUnsupportedFilter(t *testing.T) {
+	e := setupTestEnv(t)
+
+	rec := caldavREPORT(t, e, "/dav/projects/36", `<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+  <D:prop><D:getetag/></D:prop>
+  <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter>
+</C:calendar-query>`)
+
+	assertDAVError(t, rec, http.StatusForbidden, calName("supported-filter"))
 }
