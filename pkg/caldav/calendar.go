@@ -37,6 +37,8 @@ type Calendar interface {
 	CanCreate(s *xorm.Session, a web.Auth) (bool, error)
 	// CanWrite tells whether PUT and DELETE of its objects can succeed at all.
 	CanWrite(s *xorm.Session, a web.Auth) (bool, error)
+	// CanUpdate tells whether its own properties, its colour, can be changed.
+	CanUpdate(s *xorm.Session, a web.Auth) (bool, error)
 	// TasksByUIDs is the only membership check: a task addressed through a
 	// calendar it does not belong to must not be found (GHSA-48ch-p4gq-x46x).
 	TasksByUIDs(s *xorm.Session, a web.Auth, uids []string) ([]*models.Task, error)
@@ -114,6 +116,10 @@ func (c *projectCalendar) CanWrite(s *xorm.Session, a web.Auth) (bool, error) {
 	return c.CanCreate(s, a)
 }
 
+func (c *projectCalendar) CanUpdate(s *xorm.Session, a web.Auth) (bool, error) {
+	return refuseArchived(c.project.CanUpdate(s, a))
+}
+
 func (c *projectCalendar) TasksByUIDs(s *xorm.Session, a web.Auth, uids []string) ([]*models.Task, error) {
 	tasks, err := models.GetTasksByUIDs(s, uids, a)
 	if err != nil {
@@ -173,6 +179,11 @@ func (c *savedFilterCalendar) CanWrite(*xorm.Session, web.Auth) (bool, error) {
 	return true, nil
 }
 
+// Its owner can update the filter, but it has no colour to store.
+func (c *savedFilterCalendar) CanUpdate(*xorm.Session, web.Auth) (bool, error) {
+	return false, nil
+}
+
 func (c *savedFilterCalendar) TasksByUIDs(s *xorm.Session, a web.Auth, uids []string) ([]*models.Task, error) {
 	return (&models.TaskCollection{ProjectID: c.project.ID}).TasksByUIDs(s, a, uids)
 }
@@ -213,6 +224,10 @@ func (c *favoritesCalendar) CanCreate(*xorm.Session, web.Auth) (bool, error) {
 
 func (c *favoritesCalendar) CanWrite(*xorm.Session, web.Auth) (bool, error) {
 	return true, nil
+}
+
+func (c *favoritesCalendar) CanUpdate(*xorm.Session, web.Auth) (bool, error) {
+	return false, nil
 }
 
 func (c *favoritesCalendar) TasksByUIDs(s *xorm.Session, a web.Auth, uids []string) ([]*models.Task, error) {

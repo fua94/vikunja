@@ -92,15 +92,32 @@ func CheckRead(cal Calendar, a web.Auth) error {
 	return checkRead(s, cal, a)
 }
 
-// CanWriteObjects tells whether PUT and DELETE of the calendar's objects can
-// succeed; advertising writes that always fail has clients retry them forever.
-func CanWriteObjects(cal Calendar, a web.Auth) (bool, error) {
+// Access is what an auth that can read a calendar may change in it;
+// advertising writes that always fail has clients retry them forever.
+type Access struct {
+	WriteObjects bool
+	SetColor     bool
+}
+
+// GetAccess answers ErrNotFound when the auth cannot read the calendar.
+func GetAccess(cal Calendar, a web.Auth) (Access, error) {
 	s := db.NewReadSession()
 	defer s.Close()
 	if err := checkRead(s, cal, a); err != nil {
-		return false, err
+		return Access{}, err
 	}
-	return cal.CanWrite(s, a)
+	writeObjects, err := cal.CanWrite(s, a)
+	if err != nil {
+		return Access{}, err
+	}
+	setColor, err := cal.CanUpdate(s, a)
+	if err != nil {
+		return Access{}, err
+	}
+	return Access{
+		WriteObjects: writeObjects,
+		SetColor:     setColor,
+	}, nil
 }
 
 func GetObject(cal Calendar, a web.Auth, uid string) (*models.Task, error) {

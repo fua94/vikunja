@@ -61,11 +61,11 @@ func allowed(u *user.User, t target) (string, error) {
 }
 
 func calendarAllow(u *user.User, calendar caldavpkg.Calendar) (string, error) {
-	canWrite, err := caldavpkg.CanWriteObjects(calendar, u)
+	access, err := caldavpkg.GetAccess(calendar, u)
 	if err != nil {
 		return "", err
 	}
-	if canWrite {
+	if access.WriteObjects {
 		return allowReadWrite, nil
 	}
 	return allowReadOnly, nil
