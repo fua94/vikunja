@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/events"
 	"code.vikunja.io/api/pkg/models"
 
 	"github.com/labstack/echo/v5"
@@ -131,6 +132,7 @@ func TestPropPatchCalendarColor(t *testing.T) {
 		assert.Equal(t, "/dav/projects/36", href)
 		assert.Equal(t, colorIs(http.StatusOK), statuses)
 		assert.Equal(t, "007AFF", storedProject(t, 36).HexColor)
+		events.AssertDispatched(t, &models.ProjectUpdatedEvent{})
 	})
 
 	t.Run("an alpha channel is dropped", func(t *testing.T) {
