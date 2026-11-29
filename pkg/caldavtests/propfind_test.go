@@ -18,7 +18,11 @@ package caldavtests
 
 import (
 	"encoding/xml"
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"code.vikunja.io/api/pkg/db"
@@ -482,6 +486,74 @@ func TestPropfindPrincipalWithReservedCharacters(t *testing.T) {
 	want.ok[davName("current-user-principal")] = href
 	want.ok[davName("principal-URL")] = href
 	assertDAVResponses(t, rec, []expectedDAVResponse{want})
+}
+
+// errReader fails the request the moment the handler reads the body.
+type errReader struct{}
+
+func (errReader) Read([]byte) (int, error) { return 0, errors.New("the body must not be read") }
+
+// The access decision comes before the body: a bad body must not tell an unreadable
+// target from a missing one, and neither of them reads it at all.
+func TestPropfindDecidesAccessBeforeReadingTheBody(t *testing.T) {
+	bodies := map[string]func() io.Reader{
+		"malformed body": func() io.Reader { return strings.NewReader("this is not xml") },
+		"oversized body": func() io.Reader {
+			return strings.NewReader(PropfindDiscoveryProps + strings.Repeat(" ", 64*1024))
+		},
+		"unreadable body": func() io.Reader { return errReader{} },
+	}
+	targets := []struct {
+		name string
+		path string
+		// per body; nil means 404 for every one
+		want map[string]int
+	}{
+		{
+			name: "unreadable collection",
+			path: "/dav/projects/1",
+		},
+		{
+			name: "unreadable object",
+			path: "/dav/projects/1/uid-caldav-test.ics",
+		},
+		{
+			name: "missing collection",
+			path: "/dav/projects/99999",
+		},
+		{
+			name: "missing object",
+			path: "/dav/projects/99999/uid-caldav-test.ics",
+		},
+		{
+			name: "readable collection",
+			path: "/dav/projects/36",
+			want: map[string]int{
+				"malformed body":  http.StatusBadRequest,
+				"oversized body":  http.StatusRequestEntityTooLarge,
+				"unreadable body": http.StatusBadRequest,
+			},
+		},
+	}
+
+	e := setupTestEnv(t)
+	for _, target := range targets {
+		for name, body := range bodies {
+			t.Run(target.name+" "+name, func(t *testing.T) {
+				req := httptest.NewRequest("PROPFIND", target.path, body())
+				req.Header.Set("Authorization", basicAuthHeader(testuser15.Username, fixturePassword))
+				req.Header.Set("Depth", "0")
+				rec := httptest.NewRecorder()
+				e.ServeHTTP(rec, req)
+
+				want := http.StatusNotFound
+				if target.want != nil {
+					want = target.want[name]
+				}
+				assert.Equal(t, want, rec.Code, "Body:\n%s", rec.Body.String())
+			})
+		}
+	}
 }
 
 // Before the in-house PROPFIND the task URL was not looked up and answered as its project.
