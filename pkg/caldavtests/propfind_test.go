@@ -426,6 +426,20 @@ func TestPropfindMatrix(t *testing.T) {
 	}
 }
 
+// RFC 7240: Prefer is a list, so return=minimal counts next to other preferences.
+func TestPropfindPreferMinimalInList(t *testing.T) {
+	e := setupTestEnv(t)
+
+	rec := caldavRequest(t, e, "PROPFIND", "/dav/projects/36", PropfindDiscoveryProps, map[string]string{
+		"Depth":  "0",
+		"Prefer": "respond-async, return=minimal",
+	})
+
+	require.Equal(t, 207, rec.Code, "Body:\n%s", rec.Body.String())
+	assert.Equal(t, "return=minimal", rec.Header().Get("Preference-Applied"))
+	assertDAVResponses(t, rec, minimal([]expectedDAVResponse{expectCalendar("/dav/projects/36", "Project 36 for Caldav tests", user15Principal)}))
+}
+
 func TestPropfindTaskURLReportsTaskETag(t *testing.T) {
 	e := setupTestEnv(t)
 
