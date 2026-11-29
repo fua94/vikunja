@@ -169,7 +169,10 @@ func TestTask_SetRelatedTasksByUID(t *testing.T) {
 		})
 		db.AssertCount(t, "tasks", builder.Eq{"project_id": private.ID}, 1)
 		placeholder := &Task{}
-		found, err := s.Where("project_id = ? AND title = ?", project.ID, "DUMMY-UID-uid-set-rel-foreign").Get(placeholder)
+		found, err := s.Where(builder.Eq{
+			"project_id": project.ID,
+			"title":      "DUMMY-UID-uid-set-rel-foreign",
+		}).Get(placeholder)
 		require.NoError(t, err)
 		require.True(t, found)
 		db.AssertExists(t, "task_relations", relationCond(base, placeholder, RelationKindParenttask), false)
@@ -183,7 +186,10 @@ func TestTask_SetRelatedTasksByUID(t *testing.T) {
 		require.NoError(t, s.Commit())
 
 		placeholder := &Task{}
-		found, err := s.Where("project_id = ? AND title = ?", project.ID, "DUMMY-UID-uid-set-rel-unknown").Get(placeholder)
+		found, err := s.Where(builder.Eq{
+			"project_id": project.ID,
+			"title":      "DUMMY-UID-uid-set-rel-unknown",
+		}).Get(placeholder)
 		require.NoError(t, err)
 		require.True(t, found)
 		db.AssertExists(t, "task_relations", relationCond(base, placeholder, RelationKindParenttask), false)
