@@ -235,22 +235,24 @@ func TestPropPatchCalendarColor(t *testing.T) {
 
 	t.Run("a read-only share cannot set a color", func(t *testing.T) {
 		e := setupTestEnv(t)
+		setStoredColor(t, 9, "112233")
 
 		_, statuses := proppatch(t, e, "/dav/projects/9", proppatchIOSColor, asUser1)
 
 		assert.Equal(t, colorIs(http.StatusForbidden), statuses)
-		assert.Empty(t, storedProject(t, 9).HexColor)
+		assert.Equal(t, "112233", storedProject(t, 9).HexColor)
 	})
 
 	t.Run("an archived project keeps its color", func(t *testing.T) {
 		e := setupTestEnv(t)
-		setStoredColor(t, 36, "112233")
-		archive(t, 36)
+		// user1 owns project 1.
+		setStoredColor(t, 1, "112233")
+		archive(t, 1)
 
-		_, statuses := proppatch(t, e, "/dav/projects/36", proppatchIOSColor, nil)
+		_, statuses := proppatch(t, e, "/dav/projects/1", proppatchIOSColor, asUser1)
 
 		assert.Equal(t, colorIs(http.StatusForbidden), statuses)
-		assert.Equal(t, "112233", storedProject(t, 36).HexColor)
+		assert.Equal(t, "112233", storedProject(t, 1).HexColor)
 	})
 
 	t.Run("a refused property keeps the color from being applied", func(t *testing.T) {
