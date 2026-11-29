@@ -225,6 +225,7 @@ func GetCaldavTodosForTasks(project *models.ProjectWithTasksAndBuckets, projectT
 			// Organizer:     &t.CreatedBy, // Disabled until we figure out how this works
 			Categories:  categories,
 			Priority:    t.Priority,
+			Color:       t.HexColor,
 			Start:       t.StartDate,
 			End:         t.EndDate,
 			Created:     t.Created,
