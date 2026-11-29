@@ -310,7 +310,7 @@ func TestSyncCollectionOnPseudoCalendars(t *testing.T) {
 			require.NoError(t, xml.Unmarshal(rec.Body.Bytes(), &full))
 			require.NotEmpty(t, full.SyncToken)
 
-			assertDAVError(t, caldavREPORT(t, e, path, syncCollection(full.SyncToken)), http.StatusForbidden, davName("valid-sync-token"))
+			assertDAVError(t, caldavREPORT(t, e, path, syncCollection(full.SyncToken)), davName("valid-sync-token"))
 		})
 	}
 

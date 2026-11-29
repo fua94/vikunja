@@ -253,7 +253,7 @@ func TestReportUnknownType(t *testing.T) {
 </C:free-busy-query>`)
 
 	// RFC 3253 §3.6
-	assertDAVError(t, rec, http.StatusForbidden, davName("supported-report"))
+	assertDAVError(t, rec, davName("supported-report"))
 }
 
 func TestReportCalendarQueryFilters(t *testing.T) {
@@ -461,10 +461,10 @@ func TestReportTargets(t *testing.T) {
 		assertDAVResponses(t, rec, task)
 	})
 	t.Run("task sync-collection", func(t *testing.T) {
-		assertDAVError(t, caldavREPORT(t, e, taskHref, syncCollection("")), http.StatusForbidden, davName("supported-report"))
+		assertDAVError(t, caldavREPORT(t, e, taskHref, syncCollection("")), davName("supported-report"))
 	})
 	t.Run("task unknown report", func(t *testing.T) {
-		assertDAVError(t, caldavREPORT(t, e, taskHref, reportFreeBusy), http.StatusForbidden, davName("supported-report"))
+		assertDAVError(t, caldavREPORT(t, e, taskHref, reportFreeBusy), davName("supported-report"))
 	})
 
 	for name, body := range map[string]string{
@@ -637,7 +637,7 @@ func TestReportCalendarQueryTimeRange(t *testing.T) {
 	t.Run("a malformed time-range fails the valid-filter precondition", func(t *testing.T) {
 		rec := caldavREPORT(t, e, "/dav/projects/36", calendarQueryWithTodoFilter(`<C:time-range start="2031-06-01"/>`))
 
-		assertDAVError(t, rec, http.StatusForbidden, calName("valid-filter"))
+		assertDAVError(t, rec, calName("valid-filter"))
 	})
 }
 
@@ -650,5 +650,5 @@ func TestReportCalendarQueryUnsupportedFilter(t *testing.T) {
   <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter>
 </C:calendar-query>`)
 
-	assertDAVError(t, rec, http.StatusForbidden, calName("supported-filter"))
+	assertDAVError(t, rec, calName("supported-filter"))
 }
