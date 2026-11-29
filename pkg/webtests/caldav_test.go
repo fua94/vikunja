@@ -1125,8 +1125,7 @@ func TestCaldavSyncCollection(t *testing.T) {
 	doSyncReport := func(t *testing.T, token string) *httptest.ResponseRecorder {
 		t.Helper()
 		e, _ := setupTestEnv()
-		rec := newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, syncReport(token), map[string]string{"project": "36"})
-		return rec
+		return newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, syncReport(token), map[string]string{"project": "36"})
 	}
 
 	t.Run("Empty sync-token returns all tasks with 207", func(t *testing.T) {
@@ -1248,10 +1247,9 @@ func TestCaldavSyncCollectionAfterPurge(t *testing.T) {
 		t.Helper()
 		body := `<D:sync-collection xmlns:D="DAV:"><D:sync-token>` + token +
 			`</D:sync-token><D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop></D:sync-collection>`
-		rec := newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, body, map[string]string{
-				"project": "36",
-			})
-		return rec
+		return newCaldavTestRequestWithUser(t, e, "REPORT", &testuser15, body, map[string]string{
+			"project": "36",
+		})
 	}
 	fullSync := func(t *testing.T, e *echo.Echo) string {
 		t.Helper()
