@@ -46,6 +46,9 @@ type Calendar interface {
 	TasksUpdated(s *xorm.Session, a web.Auth) (time.Time, error)
 	// Owner is nil when the owning user no longer exists.
 	Owner(s *xorm.Session, a web.Auth) (*user.User, error)
+	// DeletedSince lists the tasks deleted from the calendar since then;
+	// tracked is false when the calendar cannot tell.
+	DeletedSince(s *xorm.Session, since time.Time) (deleted []*models.Task, tracked bool, err error)
 }
 
 // LoadCalendar does not check permissions; callers must ask CanRead.
@@ -144,6 +147,11 @@ func (c *projectCalendar) Owner(s *xorm.Session, _ web.Auth) (*user.User, error)
 	return owner, err
 }
 
+func (c *projectCalendar) DeletedSince(s *xorm.Session, since time.Time) ([]*models.Task, bool, error) {
+	deleted, err := models.GetDeletedTasksSince(s, c.project.ID, since)
+	return deleted, true, err
+}
+
 // Its tasks live in other projects, which decide every write to them.
 type savedFilterCalendar struct {
 	filterID int64
@@ -182,6 +190,11 @@ func (c *savedFilterCalendar) Owner(_ *xorm.Session, a web.Auth) (*user.User, er
 	return user.GetFromAuth(a)
 }
 
+// Deletions are recorded per project; a task leaving the filter leaves no trace.
+func (c *savedFilterCalendar) DeletedSince(*xorm.Session, time.Time) ([]*models.Task, bool, error) {
+	return nil, false, nil
+}
+
 // Like a saved filter, its tasks live in other projects.
 type favoritesCalendar struct {
 	project *models.Project
@@ -217,6 +230,11 @@ func (c *favoritesCalendar) TasksUpdated(s *xorm.Session, a web.Auth) (time.Time
 // Everyone has their own favorites.
 func (c *favoritesCalendar) Owner(_ *xorm.Session, a web.Auth) (*user.User, error) {
 	return user.GetFromAuth(a)
+}
+
+// Like a saved filter's, its deletions leave no trace.
+func (c *favoritesCalendar) DeletedSince(*xorm.Session, time.Time) ([]*models.Task, bool, error) {
+	return nil, false, nil
 }
 
 func collectionTasks(s *xorm.Session, a web.Auth, projectID int64) ([]*models.Task, error) {

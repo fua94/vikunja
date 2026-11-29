@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	caldavpkg "code.vikunja.io/api/pkg/caldav"
 	"code.vikunja.io/api/pkg/models"
 
 	"github.com/stretchr/testify/assert"
@@ -30,7 +29,7 @@ import (
 func TestSyncTokenPurgeGeneration(t *testing.T) {
 	updated := time.Unix(1_700_000_000, 0).UTC()
 	purged := updated.Add(time.Hour)
-	token := syncTokenPrefix + caldavpkg.CalendarETag(&models.Project{
+	token := syncTokenPrefix + CalendarETag(&models.Project{
 		ID:           36,
 		Updated:      updated,
 		LastPurgedAt: purged,

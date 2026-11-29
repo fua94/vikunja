@@ -20,6 +20,7 @@ import (
 	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -281,5 +282,42 @@ func TestCalendarVersionIsTheSameEverywhere(t *testing.T) {
 		}
 		require.NoError(t, xml.Unmarshal(rec.Body.Bytes(), &report))
 		assert.Equal(t, props[davName("sync-token")].canonical(), report.SyncToken)
+	})
+}
+
+func syncCollection(token string) string {
+	return `<D:sync-collection xmlns:D="DAV:"><D:sync-token>` + token +
+		`</D:sync-token><D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop></D:sync-collection>`
+}
+
+// Their deletions leave no trace, so every delta is refused and clients sync from scratch.
+func TestSyncCollectionOnPseudoCalendars(t *testing.T) {
+	e := setupTestEnv(t)
+	favoriteTask40(t)
+	filter := savedFilter(t, &testuser15, filterMatchingCaldavTasks)
+
+	for _, path := range []string{
+		"/dav/projects/-1",
+		filter,
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := caldavREPORT(t, e, path, syncCollection(""))
+			require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+			assert.NotEmpty(t, parseDAVResponses(t, rec))
+			var full struct {
+				SyncToken string `xml:"sync-token"`
+			}
+			require.NoError(t, xml.Unmarshal(rec.Body.Bytes(), &full))
+			require.NotEmpty(t, full.SyncToken)
+
+			assertDAVError(t, caldavREPORT(t, e, path, syncCollection(full.SyncToken)), http.StatusForbidden, davName("valid-sync-token"))
+		})
+	}
+
+	t.Run("a saved filter of another user", func(t *testing.T) {
+		rec := caldavRequest(t, e, "REPORT", filter, syncCollection(`data:,"`+strings.TrimPrefix(filter, "/dav/projects/")+`-1"`), map[string]string{
+			"Authorization": basicAuthHeader(testuser1.Username, fixturePassword),
+		})
+		assert.Equal(t, http.StatusNotFound, rec.Code, "Body:\n%s", rec.Body.String())
 	})
 }

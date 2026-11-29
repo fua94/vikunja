@@ -316,19 +316,21 @@ func (r *homeSetResource) answer(ctx propContext, req propfindRequest) msRespons
 
 // collectionResource is a project, the Favorites pseudo project or a saved filter.
 type collectionResource struct {
-	href    string
-	project *models.Project
-	owner   *user.User
-	etag    string
+	href      string
+	project   *models.Project
+	owner     *user.User
+	etag      string
+	syncToken string
 }
 
 func newCollectionResource(info *caldavpkg.CalendarInfo) *collectionResource {
 	project := info.Calendar.Project()
 	return &collectionResource{
-		href:    collectionHref(project.ID),
-		project: project,
-		owner:   info.Owner,
-		etag:    info.ETag,
+		href:      collectionHref(project.ID),
+		project:   project,
+		owner:     info.Owner,
+		etag:      info.ETag,
+		syncToken: info.SyncToken(),
 	}
 }
 
@@ -379,7 +381,7 @@ var collectionProps = propTable[*collectionResource]{
 	{
 		name: propSyncToken,
 		resolve: func(_ propContext, r *collectionResource) (propValue, bool) {
-			return textValue(syncTokenPrefix + r.etag), true
+			return textValue(r.syncToken), true
 		},
 	},
 	{

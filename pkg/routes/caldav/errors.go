@@ -17,6 +17,7 @@
 package caldav
 
 import (
+	"encoding/xml"
 	"errors"
 	"net/http"
 
@@ -52,6 +53,7 @@ func errorStatus(err error) int {
 	case errors.Is(err, errForbidden),
 		errors.Is(err, caldavpkg.ErrUIDConflict),
 		errors.Is(err, caldavpkg.ErrMissingUID),
+		errors.Is(err, caldavpkg.ErrInvalidSyncToken),
 		// DoCreate and friends only refuse once the action found the target readable.
 		isError[handler.ErrGenericForbidden](err),
 		isError[models.ErrProjectIsArchived](err),
@@ -82,11 +84,22 @@ func writeError(c *echo.Context, err error) error {
 	if c.Request().Method == http.MethodHead || status == http.StatusPreconditionFailed {
 		return c.NoContent(status)
 	}
-	switch {
-	case errors.Is(err, caldavpkg.ErrUIDConflict):
-		return writeDAVError(c, status, calDAVName("no-uid-conflict"))
-	case errors.Is(err, caldavpkg.ErrMissingUID):
-		return writeDAVError(c, status, calDAVName("valid-calendar-object-resource"))
+	if precondition, failed := failedPrecondition(err); failed {
+		log.Debugf("[CALDAV] %s %s: %v", c.Request().Method, c.Request().URL.Path, err)
+		return writeDAVError(c, status, precondition)
 	}
 	return c.String(status, http.StatusText(status))
+}
+
+// failedPrecondition names the RFC 4918 §16 precondition err fails, if any.
+func failedPrecondition(err error) (xml.Name, bool) {
+	switch {
+	case errors.Is(err, caldavpkg.ErrUIDConflict):
+		return calDAVName("no-uid-conflict"), true
+	case errors.Is(err, caldavpkg.ErrMissingUID):
+		return calDAVName("valid-calendar-object-resource"), true
+	case errors.Is(err, caldavpkg.ErrInvalidSyncToken):
+		return davName("valid-sync-token"), true
+	}
+	return xml.Name{}, false
 }

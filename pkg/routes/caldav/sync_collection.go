@@ -18,65 +18,13 @@ package caldav
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
-	"time"
 
 	caldavpkg "code.vikunja.io/api/pkg/caldav"
-	"code.vikunja.io/api/pkg/db"
-	"code.vikunja.io/api/pkg/log"
 	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/user"
 	"github.com/labstack/echo/v5"
 )
-
-const (
-	// Token scheme prefix, matching what caldav-go generates.
-	syncTokenPrefix = "data:,"
-)
-
-func parseSyncToken(token string) (projectID int64, ts time.Time, purgeGeneration int64, ok bool) {
-	// Quotes may sit outside or inside the data:, prefix.
-	token = strings.TrimPrefix(token, `"`)
-	token = strings.TrimSuffix(token, `"`)
-	token = strings.TrimPrefix(token, syncTokenPrefix)
-	token = strings.TrimPrefix(token, `"`)
-	token = strings.TrimSuffix(token, `"`)
-
-	if timestamp, generation, found := strings.Cut(token, ";purge="); found {
-		var err error
-		purgeGeneration, err = strconv.ParseInt(generation, 10, 64)
-		if err != nil || purgeGeneration <= 0 {
-			return 0, time.Time{}, 0, false
-		}
-		token = timestamp
-	}
-
-	if token == "" {
-		return 0, time.Time{}, 0, false
-	}
-
-	// Split on the last '-' so a negative project ID can't break parsing.
-	idx := strings.LastIndex(token, "-")
-	if idx < 0 {
-		return 0, time.Time{}, 0, false
-	}
-
-	projectIDStr := token[:idx]
-	tsStr := token[idx+1:]
-
-	pid, err := strconv.ParseInt(projectIDStr, 10, 64)
-	if err != nil {
-		return 0, time.Time{}, 0, false
-	}
-
-	unixSec, err := strconv.ParseInt(tsStr, 10, 64)
-	if err != nil {
-		return 0, time.Time{}, 0, false
-	}
-
-	return pid, time.Unix(unixSec, 0).UTC(), purgeGeneration, true
-}
 
 // extractSyncTokenFromBody pulls the <D:sync-token> text content from the
 // raw REPORT body. Returns "" if not present.
@@ -104,128 +52,24 @@ func requestsCalendarData(body string) bool {
 	return strings.Contains(body, "calendar-data")
 }
 
-// RFC 6578 §3.6: tells the client to full-resync with an empty token.
-func writeForbiddenValidSyncToken(c *echo.Context) error {
-	return writeDAVError(c, http.StatusForbidden, davName("valid-sync-token"))
-}
-
-// handleSyncCollectionReport handles a CalDAV REPORT sync-collection
-// request (RFC 6578):
-//   - Empty sync-token  → return all tasks (initial sync or forced full resync)
-//   - Valid sync-token  → return only tasks changed/created since the token timestamp
-//     plus 404 entries for tasks deleted since then
-//   - Invalid/unknown token → 403 + <D:valid-sync-token/> so client resets
 func handleSyncCollectionReport(c *echo.Context, body string, u *user.User, calendar caldavpkg.Calendar) error {
-	rawToken := extractSyncTokenFromBody(body)
-	includeCalendarData := requestsCalendarData(body)
-
-	project := calendar.Project()
-	projectID := project.ID
-
-	log.Debugf("[CALDAV sync-collection] project=%d token=%q calendar-data=%v", projectID, rawToken, includeCalendarData)
-
-	// Deletions are looked up by project_id, which no task row ever has for a
-	// pseudo project, so a delta here would never contain tombstones. Checked
-	// before loading the collection because clients poll this path forever.
-	if rawToken != "" && models.IsPseudoProjectID(projectID) {
-		// Without this the 403 would leak which saved filter ids exist.
-		if err := caldavpkg.CheckRead(calendar, u); err != nil {
-			return writeError(c, err)
-		}
-
-		log.Debugf("[CALDAV sync-collection] project=%d is a pseudo project → 403 valid-sync-token to force a full resync", projectID)
-		return writeForbiddenValidSyncToken(c)
-	}
-
-	// Before the tasks: a change in between then shows up again in the next delta instead of never.
-	info, err := caldavpkg.GetCalendar(calendar, u)
+	changes, err := caldavpkg.GetChanges(calendar, u, extractSyncTokenFromBody(body))
 	if err != nil {
 		return writeError(c, err)
 	}
-	tasks, err := caldavpkg.ListObjects(calendar, u)
-	if err != nil {
-		return writeError(c, err)
-	}
-
-	newEtagClean := strings.Trim(info.ETag, `"`)
-	newToken := syncTokenPrefix + `"` + newEtagClean + `"`
-
-	// A pseudo project gets a token here that the branch above will always
-	// reject; RFC 6578 mandates a sync-token in the multistatus regardless.
-	if rawToken == "" {
-		log.Debugf("[CALDAV sync-collection] project=%d empty token → full sync (%d tasks)", projectID, len(tasks))
-		return writeSyncResponse(c, project, tasks, nil, newToken, includeCalendarData)
-	}
-
-	tokenProjectID, tokenTS, tokenPurgeGeneration, ok := parseSyncToken(rawToken)
-	if !ok {
-		log.Warningf("[CALDAV sync-collection] project=%d could not parse token %q → 403 valid-sync-token", projectID, rawToken)
-		return writeForbiddenValidSyncToken(c)
-	}
-
-	if tokenProjectID != projectID {
-		log.Warningf("[CALDAV sync-collection] token project %d != request project %d → 403 valid-sync-token", tokenProjectID, projectID)
-		return writeForbiddenValidSyncToken(c)
-	}
-
-	purgeGeneration := int64(0)
-	if !project.LastPurgedAt.IsZero() {
-		purgeGeneration = project.LastPurgedAt.Unix()
-	}
-	if tokenPurgeGeneration != purgeGeneration {
-		return writeForbiddenValidSyncToken(c)
-	}
-
-	// Tokens older than the soft-delete retention window cannot see deletions
-	// whose tasks were already purged — force a full resync instead of
-	// silently serving an incomplete delta.
-	if time.Since(tokenTS) > models.TrashRetention {
-		log.Debugf("[CALDAV sync-collection] project=%d token %q older than retention → 403 valid-sync-token", projectID, rawToken)
-		return writeForbiddenValidSyncToken(c)
-	}
-
-	// Inclusive comparison: tokens have second granularity, so strict After
-	// would miss a change in the same second the token was minted.
-	// Re-reporting is cheap — the etag is unchanged, so clients skip the download.
-	var changedTasks []*models.Task
-	for _, t := range tasks {
-		if !t.Updated.Before(tokenTS) || !t.Created.Before(tokenTS) {
-			changedTasks = append(changedTasks, t)
-		}
-	}
-
-	s := db.NewSession()
-	defer s.Close()
-	deletions, err := models.GetDeletedTasksSince(s, projectID, tokenTS)
-	if err != nil {
-		_ = s.Rollback()
-		return writeError(c, err)
-	}
-	if err := s.Commit(); err != nil {
-		return writeError(c, err)
-	}
-
-	log.Debugf("[CALDAV sync-collection] project=%d delta: %d changed tasks, %d deletions since %v → newToken=%q",
-		projectID, len(changedTasks), len(deletions), tokenTS.UTC(), newToken)
-	return writeSyncResponse(c, project, changedTasks, deletions, newToken, includeCalendarData)
+	return writeSyncResponse(c, changes, requestsCalendarData(body))
 }
 
 // writeSyncResponse writes the RFC 6578 §3.8/3.9 207 Multistatus response:
 // changed tasks as 200 entries, deleted tasks as 404 entries.
-func writeSyncResponse(
-	c *echo.Context,
-	project *models.Project,
-	tasks []*models.Task,
-	deletions []*models.Task,
-	newToken string,
-	includeCalendarData bool,
-) error {
+func writeSyncResponse(c *echo.Context, changes *caldavpkg.Changes, includeCalendarData bool) error {
+	project := changes.Calendar.Calendar.Project()
 	ms := multistatus{
-		syncToken: newToken,
-		responses: make([]msResponse, 0, len(tasks)+len(deletions)),
+		syncToken: changes.Calendar.SyncToken(),
+		responses: make([]msResponse, 0, len(changes.Changed)+len(changes.Deleted)),
 	}
 
-	for _, t := range tasks {
+	for _, t := range changes.Changed {
 		props := []prop{{name: davName("getetag"), value: textValue(caldavpkg.TaskETag(t))}}
 		if includeCalendarData {
 			calData := caldavpkg.RenderCalendar(project, []*models.Task{t})
@@ -234,7 +78,7 @@ func writeSyncResponse(
 		ms.responses = append(ms.responses, propResponse(taskURL(project.ID, t), props, nil))
 	}
 
-	for _, d := range deletions {
+	for _, d := range changes.Deleted {
 		ms.responses = append(ms.responses, statusResponse{
 			href:   taskURL(project.ID, d),
 			status: http.StatusNotFound,
