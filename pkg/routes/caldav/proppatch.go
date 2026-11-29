@@ -22,12 +22,11 @@ import (
 	"net/http"
 	"strings"
 
-	"code.vikunja.io/api/pkg/db"
-	"code.vikunja.io/api/pkg/models"
+	caldavpkg "code.vikunja.io/api/pkg/caldav"
 	"code.vikunja.io/api/pkg/user"
+
 	"github.com/asaskevich/govalidator"
 	"github.com/labstack/echo/v5"
-	"xorm.io/xorm"
 )
 
 const (
@@ -38,7 +37,10 @@ const (
 
 var errTooManyProperties = fmt.Errorf("%w: too many properties", errBodyTooLarge)
 
-var calendarColorProp = xml.Name{Space: "http://apple.com/ns/ical/", Local: "calendar-color"}
+var calendarColorProp = xml.Name{
+	Space: "http://apple.com/ns/ical/",
+	Local: "calendar-color",
+}
 
 func normalizeCalendarColor(value string) (hex string, ok bool) {
 	hex = strings.TrimPrefix(strings.TrimSpace(value), "#")
@@ -105,105 +107,91 @@ func parsePropertyUpdate(body string) ([]*propPatchInstruction, error) {
 	}
 }
 
-type propPatchTarget int
-
-const (
-	propPatchCollection propPatchTarget = iota
-	propPatchTask
-)
-
 type propPatchResult struct {
 	name   xml.Name
 	status int
 }
 
-// Only a collection's calendar-color is settable; everything else gets
-// sabre/dav's 403 "polite refusal", which clients tolerate unlike caldav-go's 501.
-func handlePropPatch(c *echo.Context, body string, project *models.Project, u *user.User, target propPatchTarget) error {
-	if len(body) > maxPropRequestBodySize {
-		return writeError(c, errBodyTooLarge)
-	}
-
-	s := db.NewSession()
-	defer s.Close()
-
-	can, _, err := project.CanRead(s, u)
+// Only a project collection's calendar-color is settable; every other property
+// gets sabre/dav's 403 "polite refusal": clients abort on a 501.
+func propPatchCollection(c *echo.Context, u *user.User, t collectionTarget) error {
+	body, err := readBody(c, u, t, maxPropRequestBodySize)
 	if err != nil {
 		return writeError(c, err)
 	}
-	if !can {
-		return writeError(c, errForbidden)
-	}
-
-	instructions, err := parsePropertyUpdate(body)
+	instructions, err := parsePropertyUpdate(string(body))
 	if err != nil {
 		return writeError(c, err)
 	}
 
-	results, err := applyPropPatch(s, instructions, project, u, target)
-	if err != nil {
-		_ = s.Rollback()
-		return writeError(c, err)
-	}
-	if err := s.Commit(); err != nil {
-		return writeError(c, err)
-	}
-
-	return writePropPatchResponse(c, results)
-}
-
-// applyPropPatch is all-or-nothing as RFC 4918 §9.2 demands: one refused
-// property turns every acceptable one into a 424.
-func applyPropPatch(s *xorm.Session, instructions []*propPatchInstruction, project *models.Project, u *user.User, target propPatchTarget) ([]propPatchResult, error) {
-	results := make([]propPatchResult, 0, len(instructions))
+	results := refuseAll(instructions)
 	var color *string
-	refused := false
-	for _, in := range instructions {
-		status := http.StatusForbidden
-		if in.name == calendarColorProp && target == propPatchCollection {
-			hex, ok := "", true
-			if !in.remove {
-				hex, ok = normalizeCalendarColor(in.value)
-			}
-			if ok {
-				color = &hex
-				status = http.StatusOK
-			}
+	for i, in := range instructions {
+		if in.name != calendarColorProp {
+			continue
 		}
-		refused = refused || status != http.StatusOK
-		results = append(results, propPatchResult{name: in.name, status: status})
+		hex, ok := "", true
+		if !in.remove {
+			hex, ok = normalizeCalendarColor(in.value)
+		}
+		if ok {
+			color = &hex
+			results[i].status = http.StatusOK
+		}
 	}
 
 	if color != nil {
-		can, err := canSetCalendarColor(s, project, u)
+		access, err := caldavpkg.GetAccess(t.calendar, u)
 		if err != nil {
-			return nil, err
+			return writeError(c, err)
 		}
-		refused = refused || !can
-		if !can {
+		if !access.SetColor {
 			setStatus(results, http.StatusOK, http.StatusForbidden)
 		}
 	}
 
-	if refused {
+	refused := false
+	for _, r := range results {
+		refused = refused || r.status != http.StatusOK
+	}
+	switch {
+	case refused:
+		// RFC 4918 §9.2: all or nothing.
 		setStatus(results, http.StatusOK, http.StatusFailedDependency)
-		return results, nil
+	case color != nil:
+		if err := caldavpkg.SetCalendarColor(c.Request().Context(), t.calendar, u, *color); err != nil {
+			return writeError(c, err)
+		}
 	}
-	if color == nil {
-		return results, nil
-	}
+	return writePropPatchResponse(c, collectionHref(t.calendar.Project().ID), results)
+}
 
-	// iOS re-sends the color on every launch; an Update would bump the ctag and fire webhooks.
-	if project.HexColor == *color {
-		return results, nil
+func propPatchTask(c *echo.Context, u *user.User, t taskTarget) error {
+	// Before the body: a missing object answers 404 whatever the body holds.
+	task, err := caldavpkg.GetObject(t.collection.calendar, u, t.uid)
+	if err != nil {
+		return writeError(c, err)
 	}
+	body, err := readBody(c, u, t, maxPropRequestBodySize)
+	if err != nil {
+		return writeError(c, err)
+	}
+	instructions, err := parsePropertyUpdate(string(body))
+	if err != nil {
+		return writeError(c, err)
+	}
+	return writePropPatchResponse(c, taskURL(t.collection.calendar.Project().ID, task), refuseAll(instructions))
+}
 
-	// ReadOne fills in the favorite state, which Update would otherwise reset.
-	if err := project.ReadOne(s, u); err != nil {
-		return nil, err
+func refuseAll(instructions []*propPatchInstruction) []propPatchResult {
+	results := make([]propPatchResult, len(instructions))
+	for i, in := range instructions {
+		results[i] = propPatchResult{
+			name:   in.name,
+			status: http.StatusForbidden,
+		}
 	}
-	project.HexColor = *color
-	return results, project.Update(s, u)
+	return results
 }
 
 func setStatus(results []propPatchResult, from, to int) {
@@ -214,25 +202,9 @@ func setStatus(results []propPatchResult, from, to int) {
 	}
 }
 
-func canSetCalendarColor(s *xorm.Session, project *models.Project, u *user.User) (bool, error) {
-	// A saved filter's owner can update it, but it has no color to store.
-	if models.IsPseudoProjectID(project.ID) {
-		return false, nil
-	}
-	return denyArchived(project.CanUpdate(s, u))
-}
-
-// Project.CanUpdate reports archival through its error return; collapse that into a plain denial.
-func denyArchived(can bool, err error) (bool, error) {
-	if isError[models.ErrProjectIsArchived](err) {
-		return false, nil
-	}
-	return can, err
-}
-
-func writePropPatchResponse(c *echo.Context, results []propPatchResult) error {
+func writePropPatchResponse(c *echo.Context, href string, results []propPatchResult) error {
 	r := propstatResponse{
-		href:      c.Request().URL.Path,
+		href:      href,
 		propstats: make([]propstat, len(results)),
 	}
 	for i, res := range results {

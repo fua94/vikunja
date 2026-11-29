@@ -71,24 +71,14 @@ func handle(c *echo.Context, resolve targetResolver) error {
 	case "PROPPATCH":
 		switch t := t.(type) {
 		case collectionTarget:
-			return servePropPatch(c, u, t.calendar, propPatchCollection)
+			return propPatchCollection(c, u, t)
 		case taskTarget:
-			return servePropPatch(c, u, t.collection.calendar, propPatchTask)
+			return propPatchTask(c, u, t)
 		}
 	}
 
 	// Pinned: what caldav-go answered every method it had no handler for.
 	return c.NoContent(http.StatusNotImplemented)
-}
-
-func servePropPatch(c *echo.Context, u *user.User, calendar caldavpkg.Calendar, target propPatchTarget) error {
-	body, err := io.ReadAll(c.Request().Body)
-	if err != nil {
-		return writeError(c, fmt.Errorf("%w: %w", errMalformedBody, err))
-	}
-	logRequest(c.Request().Header, body)
-	project := *calendar.Project()
-	return handlePropPatch(c, string(body), &project, u, target)
 }
 
 // readBody decides access before it looks at the body, in a session it closes
