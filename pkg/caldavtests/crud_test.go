@@ -864,6 +864,58 @@ func TestPUTReplacesLabels(t *testing.T) {
 	assert.Equal(t, "tag3", labels[0].Title)
 }
 
+// RFC 4791 §5.3.2.1: objects are addressed by UID, so the body's UID must name the object.
+func TestPUTUIDs(t *testing.T) {
+	const davErrorPrefix = `<?xml version="1.0" encoding="UTF-8"?>` + "\n" +
+		`<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:CS="http://calendarserver.org/ns/">`
+
+	tests := []struct {
+		name  string
+		path  string
+		body  string
+		error string
+	}{
+		{
+			name:  "a different UID than the existing object's",
+			path:  taskHref,
+			body:  NewVTodo("put-other-uid", "Other UID").Build(),
+			error: "<C:no-uid-conflict/>",
+		},
+		{
+			name:  "a different UID than the new object's name",
+			path:  "/dav/projects/36/put-new-name.ics",
+			body:  NewVTodo("put-other-uid", "Other UID").Build(),
+			error: "<C:no-uid-conflict/>",
+		},
+		{
+			name:  "an existing UID under a new name",
+			path:  "/dav/projects/36/put-new-name.ics",
+			body:  NewVTodo("uid-caldav-test", "Other UID").Build(),
+			error: "<C:no-uid-conflict/>",
+		},
+		{
+			name:  "no UID",
+			path:  taskHref,
+			body:  "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VTODO\r\nSUMMARY:Other UID\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+			error: "<C:valid-calendar-object-resource/>",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := setupTestEnv(t)
+
+			rec := caldavPUT(t, e, tc.path, tc.body)
+
+			assert.Equal(t, http.StatusForbidden, rec.Code)
+			assert.Equal(t, davErrorPrefix+tc.error+"</D:error>", rec.Body.String())
+			assertSummary(t, e, taskHref, "Title Caldav Test")
+			db.AssertMissing(t, "tasks", map[string]interface{}{"uid": "put-other-uid"})
+			db.AssertMissing(t, "tasks", map[string]interface{}{"title": "Other UID"})
+		})
+	}
+}
+
 // CalDAV clients edit descriptions as markdown; Vikunja stores HTML.
 func TestPUTDescription(t *testing.T) {
 	e := setupTestEnv(t)
