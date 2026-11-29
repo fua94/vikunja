@@ -21,6 +21,9 @@ import (
 	"net/http"
 	"testing"
 
+	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/user"
+
 	ics "github.com/arran4/golang-ical"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -442,6 +445,29 @@ func TestPropfindTaskURLReportsTaskETag(t *testing.T) {
 	get := caldavGET(t, e, taskHref)
 	require.Equal(t, 200, get.Code)
 	assert.Equal(t, taskETag, get.Header().Get("ETag"))
+}
+
+// Usernames may contain reserved and non-ASCII characters; matching compares the decoded path.
+func TestPropfindPrincipalWithReservedCharacters(t *testing.T) {
+	e := setupTestEnv(t)
+	const username = "jö#rg?&"
+	const href = "/dav/principals/j%C3%B6%23rg%3F%26/"
+	s := db.NewSession()
+	_, err := s.ID(testuser15.ID).Cols("username").Update(&user.User{Username: username})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+	s.Close()
+
+	rec := caldavRequest(t, e, "PROPFIND", href, PropfindDiscoveryProps, map[string]string{
+		"Authorization": basicAuthHeader(username, fixturePassword),
+		"Depth":         "0",
+	})
+
+	require.Equal(t, 207, rec.Code, "Body:\n%s", rec.Body.String())
+	want := expectPrincipal(href, username)
+	want.ok[davName("current-user-principal")] = href
+	want.ok[davName("principal-URL")] = href
+	assertDAVResponses(t, rec, []expectedDAVResponse{want})
 }
 
 // Before the in-house PROPFIND the task URL was not looked up and answered as its project.
