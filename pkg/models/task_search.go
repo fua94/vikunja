@@ -508,6 +508,26 @@ func buildParentSearchCondition(search string) builder.Cond {
 	return cond
 }
 
+// A top-1 rather than max(): xorm cannot read an aggregated datetime on every database.
+func (d *dbTaskSearcher) lastUpdated(cond builder.Cond, joinTaskBuckets bool, opts *taskSearchOptions) error {
+	query := d.s.Where(cond)
+	if joinTaskBuckets {
+		joinCond := "task_buckets.task_id = tasks.id"
+		if opts.projectViewID > 0 {
+			joinCond += " AND task_buckets.project_view_id = ?"
+			query = query.Join("LEFT", "task_buckets", joinCond, opts.projectViewID)
+		} else {
+			query = query.Join("LEFT", "task_buckets", joinCond)
+		}
+	}
+	latest := &Task{}
+	has, err := query.Cols("tasks.updated").OrderBy("tasks.updated DESC").Get(latest)
+	if has {
+		*opts.lastUpdated = latest.Updated
+	}
+	return err
+}
+
 //nolint:gocyclo
 func (d *dbTaskSearcher) Search(opts *taskSearchOptions) (tasks []*Task, totalCount int64, err error) {
 
@@ -688,6 +708,10 @@ func (d *dbTaskSearcher) Search(opts *taskSearchOptions) (tasks []*Task, totalCo
 
 	if expandSubtasks {
 		cond = builder.And(cond, subtaskRootCond)
+	}
+
+	if opts.lastUpdated != nil {
+		return nil, 0, d.lastUpdated(cond, joinTaskBuckets, opts)
 	}
 
 	query := d.s.Where(cond)
