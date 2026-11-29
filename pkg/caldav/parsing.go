@@ -190,6 +190,8 @@ func GetCaldavTodosForTasks(project *models.ProjectWithTasksAndBuckets, projectT
 	// Make caldav todos from Vikunja todos
 	var caldavtodos []*Todo
 	for _, t := range projectTasks {
+
+		duration := t.EndDate.Sub(t.StartDate)
 		var categories []string
 		for _, label := range t.Labels {
 			categories = append(categories, label.Title)
@@ -229,6 +231,7 @@ func GetCaldavTodosForTasks(project *models.ProjectWithTasksAndBuckets, projectT
 			Created:     t.Created,
 			Updated:     t.Updated,
 			DueDate:     t.DueDate,
+			Duration:    duration,
 			RepeatAfter: t.RepeatAfter,
 			RepeatMode:  t.RepeatMode,
 			Alarms:      alarms,

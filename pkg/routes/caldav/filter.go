@@ -240,7 +240,8 @@ func asciiUpper(s string) string {
 	}, s)
 }
 
-// overlaps is the VTODO table of RFC 4791 §9.9, read from the dates the VTODO renders.
+// overlaps is the VTODO table of RFC 4791 §9.9, read from the dates the VTODO renders;
+// an end after the start stands in for DTSTART plus DURATION, as the PUT parser reads it.
 func (r timeRange) overlaps(d caldavpkg.TodoDates) bool {
 	if d.Repeats {
 		// Not expanded: a series matches every range ending after its first instance, a superset the client narrows down.
@@ -251,7 +252,7 @@ func (r timeRange) overlaps(d caldavpkg.TodoDates) bool {
 	hasCompleted, hasCreated := !d.Completed.IsZero(), !d.Created.IsZero()
 
 	switch {
-	case !d.End.IsZero():
+	case hasStart && !hasDue && d.End.After(d.Start):
 		return atMost(r.start, d.End) && (r.end.After(d.Start) || atMost(d.End, r.end))
 	case hasStart && hasDue:
 		return (r.start.Before(d.Due) || atMost(r.start, d.Start)) && (r.end.After(d.Start) || atMost(d.Due, r.end))

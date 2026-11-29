@@ -147,7 +147,7 @@ func TestTimeRangeOverlaps(t *testing.T) {
 			},
 		},
 		{
-			// An end before the start renders no DURATION, so it counts as start only.
+			// An end before the start is no duration, so it counts as start only.
 			name: "end before start",
 			task: models.Task{
 				StartDate: day(10),
@@ -198,7 +198,7 @@ func TestTimeRangeOverlaps(t *testing.T) {
 			out: []timeRange{before},
 		},
 		{
-			// An end without a start renders neither DTSTART nor DURATION.
+			// An end without a start is no duration.
 			name: "end only",
 			task: models.Task{
 				EndDate: day(12),

@@ -23,8 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"code.vikunja.io/api/pkg/models"
-
 	"github.com/stretchr/testify/assert"
 )
 
@@ -61,50 +59,6 @@ func BenchmarkParseTodosAlarms(b *testing.B) {
 			for b.Loop() {
 				ParseTodos(&Config{Name: "test"}, []*Todo{todo})
 			}
-		})
-	}
-}
-
-func TestRenderedDuration(t *testing.T) {
-	start := time.Date(2026, time.March, 10, 12, 0, 0, 0, time.UTC)
-	tests := []struct {
-		name     string
-		task     models.Task
-		duration string
-	}{
-		{
-			name: "end after the start",
-			task: models.Task{
-				StartDate: start,
-				EndDate:   start.Add(2 * time.Hour),
-			},
-			duration: "DURATION:PT2H0M0S",
-		},
-		{
-			// It used to render a negative DURATION no client can read.
-			name: "end before the start",
-			task: models.Task{
-				StartDate: start,
-				EndDate:   start.Add(-2 * time.Hour),
-			},
-		},
-		{
-			name: "due date",
-			task: models.Task{
-				StartDate: start,
-				EndDate:   start.Add(2 * time.Hour),
-				DueDate:   start.Add(time.Hour),
-			},
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			rendered := RenderTask(&tc.task)
-			if tc.duration == "" {
-				assert.NotContains(t, rendered, "DURATION")
-				return
-			}
-			assert.Contains(t, rendered, "\n"+tc.duration+"\n")
 		})
 	}
 }

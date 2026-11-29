@@ -63,6 +63,7 @@ type Todo struct {
 	Start       time.Time
 	End         time.Time
 	DueDate     time.Time
+	Duration    time.Duration
 	RepeatAfter int64
 	RepeatMode  models.TaskRepeatMode
 	Alarms      []Alarm
@@ -75,9 +76,9 @@ type Todo struct {
 // time-range filter reads them too, so a query matches what clients see.
 type TodoDates struct {
 	Start time.Time
-	Due   time.Time
-	// DTSTART plus DURATION
+	// DTEND
 	End       time.Time
+	Due       time.Time
 	Completed time.Time
 	Created   time.Time
 	Repeats   bool
@@ -106,6 +107,7 @@ func todoDates(t *Todo) TodoDates {
 	}
 	dates := TodoDates{
 		Start:   rendered(t.Start),
+		End:     rendered(t.End),
 		Due:     rendered(t.DueDate),
 		Created: rendered(t.Created),
 		Repeats: t.RepeatAfter > 0 || t.RepeatMode == models.TaskRepeatModeMonth,
@@ -114,9 +116,6 @@ func todoDates(t *Todo) TodoDates {
 	// it as completed makes clients echo it back as done, rescheduling it on every sync.
 	if t.Done {
 		dates.Completed = rendered(t.Completed)
-	}
-	if !dates.Start.IsZero() && dates.Due.IsZero() && t.End.After(t.Start) {
-		dates.End = t.End
 	}
 	return dates
 }
@@ -231,14 +230,14 @@ SUMMARY:` + escapeICalText(t.Summary) + getCaldavColor(t.Color))
 		if !dates.Start.IsZero() {
 			b.WriteString(`
 DTSTART:` + makeCalDavTimeFromTimeStamp(dates.Start))
+			if t.Duration != 0 && t.DueDate.Unix() == 0 {
+				b.WriteString(`
+DURATION:PT` + formatDuration(t.Duration))
+			}
 		}
 		if !dates.End.IsZero() {
 			b.WriteString(`
-DURATION:PT` + formatDuration(dates.End.Sub(dates.Start)))
-		}
-		if t.End.Unix() > 0 {
-			b.WriteString(`
-DTEND:` + makeCalDavTimeFromTimeStamp(t.End))
+DTEND:` + makeCalDavTimeFromTimeStamp(dates.End))
 		}
 		if t.Description != "" {
 			// CalDAV clients show plain text, so emit markdown. On the near-impossible
