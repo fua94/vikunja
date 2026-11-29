@@ -480,6 +480,16 @@ func TestReportTargets(t *testing.T) {
 	}
 }
 
+// It used to answer with the collection itself.
+func TestReportCalendarQueryOnEmptyCollection(t *testing.T) {
+	e := setupTestEnv(t)
+
+	rec := caldavREPORT(t, e, "/dav/projects/-1", ReportCalendarQuery)
+
+	require.Equal(t, http.StatusMultiStatus, rec.Code, "Body:\n%s", rec.Body.String())
+	assert.Empty(t, parseDAVResponses(t, rec))
+}
+
 // As in a PROPFIND, calendar-data stays explicit-only; sync-collection answers no properties.
 func TestReportAllpropAndPropname(t *testing.T) {
 	propname := func(r expectedDAVResponse) expectedDAVResponse {
