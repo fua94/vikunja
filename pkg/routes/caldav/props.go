@@ -193,9 +193,10 @@ func calendarUserAddress[R any]() propDef[R] {
 // RFC 4791 §6.2.1, RFC 3744 §4.2: principal properties; /dav/ has them too because discovery starts there.
 func principalDiscovery[R any]() propTable[R] {
 	return propTable[R]{
+		// No trailing slash: that is how clients stored it before PROPFIND moved in-house.
 		{
 			name:    propCalendarHomeSet,
-			resolve: always[R](hrefsValue{ProjectHomeSetPath}),
+			resolve: always[R](hrefsValue{ProjectBasePath}),
 		},
 		{
 			name:    propPrincipalURL,

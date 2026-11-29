@@ -149,7 +149,7 @@ const (
 	taskHref        = "/dav/projects/36/uid-caldav-test.ics"
 	user15Principal = "/dav/principals/user15/"
 	user6Principal  = "/dav/principals/user6/"
-	homeSetHref     = "/dav/projects/"
+	homeSetHref     = "/dav/projects"
 	zeroLastMod     = "Mon, 01 Jan 0001 00:00:00 GMT"
 
 	resourceTypeHome      = "{DAV:}collection"
