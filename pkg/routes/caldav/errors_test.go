@@ -18,6 +18,7 @@ package caldav
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -35,6 +36,11 @@ func TestErrorStatus(t *testing.T) {
 		err    error
 		status int
 	}{
+		{
+			name:   "wrapped failed precondition",
+			err:    fmt.Errorf("report: %w", errUnsupportedReport),
+			status: http.StatusForbidden,
+		},
 		{
 			name:   "validation",
 			err:    models.ValidationHTTPError{},
