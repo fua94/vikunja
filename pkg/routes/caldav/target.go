@@ -52,6 +52,17 @@ func (homeSetTarget) isTarget()    {}
 func (collectionTarget) isTarget() {}
 func (taskTarget) isTarget()       {}
 
+// targetCalendar is nil for the entry, the principal and the home set.
+func targetCalendar(t target) caldavpkg.Calendar {
+	switch t := t.(type) {
+	case collectionTarget:
+		return t.calendar
+	case taskTarget:
+		return t.collection.calendar
+	}
+	return nil
+}
+
 type targetResolver func(c *echo.Context, u *user.User) (target, error)
 
 func resolveEntry(*echo.Context, *user.User) (target, error) {

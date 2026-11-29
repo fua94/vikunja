@@ -24,6 +24,7 @@ import (
 	"reflect"
 	"strings"
 
+	caldavpkg "code.vikunja.io/api/pkg/caldav"
 	"code.vikunja.io/api/pkg/log"
 	"code.vikunja.io/api/pkg/user"
 	"github.com/labstack/echo/v5"
@@ -154,6 +155,27 @@ func serveTask(c *echo.Context, u *user.User, t taskTarget) error {
 	}
 
 	return serveLibrary(c, newStorage(u, t), principalPathForUser(u.Username))
+}
+
+// readBody decides access before it looks at the body, in a session it closes
+// again: a bad or oversized body must not turn a 404 into a 400 or 413, and no
+// connection may be held while the client sends it.
+func readBody(c *echo.Context, u *user.User, t target, limit int) ([]byte, error) {
+	if calendar := targetCalendar(t); calendar != nil {
+		if err := caldavpkg.CheckRead(calendar, u); err != nil {
+			return nil, err
+		}
+	}
+
+	body, err := io.ReadAll(io.LimitReader(c.Request().Body, int64(limit)+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errMalformedBody, err)
+	}
+	logRequest(c.Request().Header, body)
+	if len(body) > limit {
+		return nil, errBodyTooLarge
+	}
+	return body, nil
 }
 
 const maxLoggedBodySize = 4096

@@ -18,7 +18,6 @@ package caldav
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -42,8 +41,12 @@ func servePut(c *echo.Context, u *user.User, t target) error {
 		return writeError(c, fmt.Errorf("unhandled caldav target %T", t))
 	}
 
-	body, err := readCalendarBody(c, u, calendar)
+	raw, err := readBody(c, u, t, caldavpkg.MaxVCalendarSize)
 	if err != nil {
+		return writeError(c, err)
+	}
+	body := string(raw)
+	if err := caldavpkg.CheckVCalendarLimits(body); err != nil {
 		return writeError(c, err)
 	}
 
@@ -81,21 +84,3 @@ func servePut(c *echo.Context, u *user.User, t target) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-// readCalendarBody decides access before it looks at the body, in a session it
-// closes again: a bad body must not turn a 404 into a 400 or 413, and no
-// connection may be held while the client sends it.
-func readCalendarBody(c *echo.Context, u *user.User, calendar caldavpkg.Calendar) (string, error) {
-	if err := caldavpkg.CheckRead(calendar, u); err != nil {
-		return "", err
-	}
-
-	body, err := io.ReadAll(io.LimitReader(c.Request().Body, caldavpkg.MaxVCalendarSize+1))
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", errMalformedBody, err)
-	}
-	logRequest(c.Request().Header, body)
-	if err := caldavpkg.CheckVCalendarLimits(string(body)); err != nil {
-		return "", err
-	}
-	return string(body), nil
-}
