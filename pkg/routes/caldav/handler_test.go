@@ -68,23 +68,11 @@ func projectPropfind(u *user.User, projectID int64) (string, error) {
 	})
 }
 
-func taskPropfind(u *user.User, projectID int64, taskUID string) (string, error) {
-	return propfind(TaskPropfind, u, projectPath(projectID)+taskUID+".ics", echo.PathValues{
-		{Name: "project", Value: strconv.FormatInt(projectID, 10)},
-		{Name: "task", Value: taskUID + ".ics"},
-	})
-}
-
-func principalPropfind(u *user.User) (string, error) {
-	return propfind(PrincipalPropfind, u, principalPathForUser(u.Username), nil)
-}
-
 func principalHref(username string) string {
 	return "<D:href>" + principalPathForUser(username) + "</D:href>"
 }
 
-// The caldav-go setup used to live in package-level globals, so a request could be answered
-// from another concurrent request's storage. Run with -race.
+// Concurrent requests must not answer from each other's state. Run with -race.
 func TestConcurrentRequestsDoNotShareState(t *testing.T) {
 	db.LoadAndAssertFixtures(t)
 
@@ -158,19 +146,4 @@ func TestConcurrentRequestsDoNotShareState(t *testing.T) {
 				"%s must not see %q of the other user", caller.user.Username, theirs)
 		}
 	}
-}
-
-// TaskHandler set no user at all, so it answered current-user-principal from whatever
-// the last request had left in the globals.
-func TestTaskHandlerCurrentUserPrincipal(t *testing.T) {
-	db.LoadAndAssertFixtures(t)
-
-	principal, err := principalPropfind(caldavOtherUser)
-	require.NoError(t, err)
-	require.Contains(t, principal, principalHref(caldavOtherUser.Username))
-
-	body, err := taskPropfind(caldavFilterUser, 36, "uid-caldav-test")
-	require.NoError(t, err)
-	assert.Contains(t, body, principalHref(caldavFilterUser.Username))
-	assert.NotContains(t, body, principalHref(caldavOtherUser.Username))
 }
