@@ -20,21 +20,34 @@ import {
 	invalidateTaskMembership,
 	taskQueryKeys,
 } from './taskCache'
+import {
+	bucketKeys,
+	kanbanKeys,
+} from './kanban'
 
 export const CACHE_EVENTS = [
 	'timer.created',
 	'timer.updated',
 	'timer.deleted',
 	'notification.created',
+	'task.created',
+	'task.updated',
+	'task.deleted',
 ] as const
 
 export type ServerCacheEventName = typeof CACHE_EVENTS[number]
 
 type TimerEvent = 'timer.created' | 'timer.updated' | 'timer.deleted'
+type TaskEvent = 'task.created' | 'task.updated' | 'task.deleted'
 export type ServerCacheEvent =
 	| {
 		kind: TimerEvent,
 		entry: TimeEntryResponse,
+	}
+	| {
+		kind: TaskEvent,
+		taskId: number,
+		projectId: number,
 	}
 	| {
 		kind: 'notifications',
@@ -65,6 +78,17 @@ export function parseServerCacheEvent(
 			entry: normalizeTimeEntry(data as TimeEntry),
 		}
 	}
+	if (event === 'task.created' || event === 'task.updated' || event === 'task.deleted') {
+		// The payload is the whole task; only its id and project are needed to
+		// know which board went stale.
+		if (typeof data.id !== 'number' || data.id <= 0) return null
+		if (typeof data.project_id !== 'number' || data.project_id <= 0) return null
+		return {
+			kind: event,
+			taskId: data.id,
+			projectId: data.project_id,
+		}
+	}
 	if (event === 'notification.created') {
 		const task = data.name === 'task.comment' && isRecord(data.notification) ? data.notification.task : undefined
 		const taskId = isRecord(task) && typeof task.id === 'number' && task.id > 0 ? task.id : undefined
@@ -85,6 +109,8 @@ const SUBSCRIBE_SWEEP_KEYS = [
 	timeEntryKeys.all,
 	commentKeys.all,
 	taskKeys.details,
+	kanbanKeys.all,
+	bucketKeys.all,
 ]
 
 // Only collections that already hold the task can have gone stale; its own detail key is invalidated anyway.
@@ -111,6 +137,17 @@ export function serverCacheEventMutationOptions() {
 					...(event.kind === 'timer.created' ? [client.invalidateQueries({queryKey: timeEntryKeys.lists})] : []),
 					invalidateCachedTask(client, event.entry.task_id),
 					...(previousTaskId === event.entry.task_id ? [] : [invalidateCachedTask(client, previousTaskId)]),
+				])
+			}
+			if (event.kind === 'task.created' || event.kind === 'task.updated' || event.kind === 'task.deleted') {
+				// Boards are keyed by view, which the payload never carries, so every
+				// open board of that project is invalidated instead of guessing it.
+				const holdsBoardOfProject = (key: QueryKey) =>
+					(startsWith(key, kanbanKeys.all) || startsWith(key, bucketKeys.all))
+					&& key[1] === event.projectId
+				return Promise.all([
+					client.invalidateQueries({predicate: query => holdsBoardOfProject(query.queryKey)}),
+					invalidateCachedTask(client, event.taskId),
 				])
 			}
 			if (event.kind === 'notifications') {
