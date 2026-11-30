@@ -198,6 +198,11 @@ func (a *taskAccess) check(userID int64) bool {
 			return false
 		}
 		return canRead
+	case models.IsErrTaskIsInTrash(err):
+		// v2.8.0 keeps soft-deleted tasks in a trash instead of hiding them as
+		// "does not exist". CanRead only returns this error to users who can
+		// read the trashed task's project, so access is already proven.
+		return true
 	default:
 		log.Errorf("WebSocket: access check for task %d failed: %v", a.task.ID, err)
 		return false

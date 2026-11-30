@@ -231,7 +231,7 @@ func (c *Connection) handleAuth(ctx context.Context, token string) bool {
 // authWithAPIToken authenticates a socket with a tk_ API token. Such a socket
 // has no session and no expiry, so it lives until the client closes it.
 func (c *Connection) authWithAPIToken(ctx context.Context, token string) bool {
-	userID, err := c.authenticateAPIToken(token)
+	userID, err := c.authenticate(token)
 	if err != nil {
 		// Same generic client-facing error as a rejected JWT: the auth message
 		// must not become a token-probing oracle.
@@ -253,20 +253,33 @@ func (c *Connection) authWithAPIToken(ctx context.Context, token string) bool {
 	return true
 }
 
-// authenticateAPIToken resolves a tk_ token to its owner without distinguishing
-// invalid, expired and disabled-owner tokens.
-func (c *Connection) authenticateAPIToken(token string) (int64, error) {
-	s := db.NewSession()
-	defer s.Close()
+// authenticate resolves the auth message's token to a user ID, accepting both a
+// JWT (as issued by the login flow) and an API token (the tk_-prefixed tokens
+// from the API tokens endpoints). The returned error is only for the server
+// log; callers must translate every failure into the same generic
+// client-facing error.
+func (c *Connection) authenticate(token string) (int64, error) {
+	if strings.HasPrefix(token, models.APITokenPrefix) {
+		s := db.NewSession()
+		defer s.Close()
 
-	_, u, err := models.ValidateTokenAndGetOwner(s, token, false)
+		_, u, err := models.ValidateTokenAndGetOwner(s, token, false)
+		if err != nil {
+			return 0, fmt.Errorf("validating API token: %w", err)
+		}
+		if u == nil {
+			// ValidateTokenAndGetOwner deliberately does not distinguish
+			// invalid, expired and disabled-owner tokens.
+			return 0, errors.New("API token is invalid, expired, or its owner is disabled")
+		}
+		return u.ID, nil
+	}
+
+	claims, err := auth.ParseUserToken(token)
 	if err != nil {
-		return 0, fmt.Errorf("validating API token: %w", err)
+		return 0, err
 	}
-	if u == nil {
-		return 0, errors.New("API token is invalid, expired, or its owner is disabled")
-	}
-	return u.ID, nil
+	return claims.UserID, nil
 }
 
 // Switching sessions would escape DisconnectSession, which matches on the session the socket registered with.
